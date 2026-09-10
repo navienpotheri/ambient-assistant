@@ -51,6 +51,13 @@ class Settings(BaseSettings):
     twilio_from_number: str = ""
     validate_twilio_signature: bool = True
 
+    # WhatsApp (Twilio). Sandbox default number is +14155238886.
+    whatsapp_from: str = ""  # e.g. "whatsapp:+14155238886"
+    # Which channel the proactivity engine sends on: "sms" or "whatsapp".
+    primary_channel: str = "sms"
+
+    assistant_name: str = "your assistant"
+
     owner_phone: str = ""
     owner_email: str = ""
 

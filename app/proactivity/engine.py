@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.ingest import timeline as tlq
-from app.integrations.twilio_client import send_sms
+from app.integrations.twilio_client import send_message
 from app.models import Message, Nudge, User
 from app.proactivity.detectors import ALL_DETECTORS, meeting_prep
 from app.proactivity.policy import PolicyConfig, decide
@@ -30,6 +30,19 @@ def _utcnow() -> datetime:
 
 def _aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _deliver(db: Session, owner: User, text: str, now: datetime) -> None:
+    """Send a proactive message on the primary channel and log it to history."""
+    channel = settings.primary_channel
+    if channel == "whatsapp" and owner.last_inbound_at is not None:
+        gap = now - _aware(owner.last_inbound_at)
+        if gap > timedelta(hours=24):
+            # Business-initiated WhatsApp outside the 24h window needs an approved
+            # template. Sandbox is lenient; production must switch to a template send.
+            log.warning("proactive WhatsApp send is outside the 24h window (%s)", gap)
+    send_message(owner.phone, text, channel=channel)
+    db.add(Message(user_id=owner.id, role="assistant", text=text, channel=channel))
 
 
 @dataclass
@@ -121,8 +134,7 @@ def run_sweep(
 
         if d.disposition == "nudge":
             if send and owner and owner.phone:
-                send_sms(owner.phone, d.candidate.message)
-                db.add(Message(user_id=user_id, role="assistant", text=d.candidate.message))
+                _deliver(db, owner, d.candidate.message, now)
             nudge.status = "sent"
             nudge.sent_at = now
             result.nudges.append(d.candidate.message)
@@ -164,8 +176,7 @@ def build_digest(
 
     owner = db.get(User, user_id)
     if send and owner and owner.phone:
-        send_sms(owner.phone, text)
-        db.add(Message(user_id=user_id, role="assistant", text=text))
+        _deliver(db, owner, text, now)
     for n in pending:
         n.status = "sent"
         n.sent_at = now

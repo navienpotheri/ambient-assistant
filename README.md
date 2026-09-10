@@ -52,11 +52,26 @@ ngrok http 8000
 Put the `https://…ngrok…` URL into `.env` as `PUBLIC_BASE_URL`, and set
 `GOOGLE_REDIRECT_URI` to `<that URL>/oauth/google/callback`. Restart uvicorn.
 
-### Twilio
+### Twilio — SMS
 
 Buy a number, then set its **A message comes in** webhook to
 `https://<ngrok>/webhooks/sms` (HTTP POST). Put the number in `.env` as
 `TWILIO_FROM_NUMBER` and your mobile as `OWNER_PHONE` (E.164, e.g. `+14155550123`).
+
+### Twilio — WhatsApp (sandbox)
+
+1. Console → **Messaging → Try it out → Send a WhatsApp message**
+2. From your phone's WhatsApp, send the `join <code>` phrase to `+1 415 523 8886`
+3. Set the sandbox **"When a message comes in"** webhook to
+   `https://<ngrok>/webhooks/whatsapp`
+4. `.env`: `WHATSAPP_FROM=whatsapp:+14155238886`, `PRIMARY_CHANNEL=whatsapp`
+
+Same `OWNER_PHONE`. The SMS and WhatsApp webhooks share one handler; replies go back on
+whichever channel the message came in on. Proactive nudges use `PRIMARY_CHANNEL`.
+
+> WhatsApp only allows free-form business-initiated messages within 24h of the user's last
+> message; outside that window production needs an approved template. The engine logs a
+> warning for now — templating is a pre-launch task.
 
 ### Google
 

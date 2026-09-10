@@ -7,7 +7,7 @@ from fastapi import FastAPI
 
 from app import models  # noqa: F401  - register mappers before create_all
 from app.db import Base, engine
-from app.routes import health, ingest, mock, oauth, sms
+from app.routes import health, ingest, mock, oauth, sms, whatsapp
 
 logging.basicConfig(
     level=logging.INFO,
@@ -26,5 +26,6 @@ app = FastAPI(title="Ambient Assistant - Phase 0", lifespan=lifespan)
 app.include_router(health.router)
 app.include_router(oauth.router)
 app.include_router(sms.router)
+app.include_router(whatsapp.router)
 app.include_router(mock.router)
 app.include_router(ingest.router)

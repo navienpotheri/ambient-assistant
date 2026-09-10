@@ -10,20 +10,35 @@ from app.config import settings
 log = logging.getLogger(__name__)
 
 # Carriers segment long SMS automatically; this is a sanity cap, not a hard limit.
-MAX_SMS_CHARS = 1500
+MAX_CHARS = 1500
 
 
 def _client() -> Client:
     return Client(settings.twilio_account_sid, settings.twilio_auth_token)
 
 
-def send_sms(to: str, body: str) -> None:
-    if len(body) > MAX_SMS_CHARS:
-        body = body[: MAX_SMS_CHARS - 1] + "…"
-    if not settings.twilio_account_sid:
-        log.warning("Twilio not configured; would send to %s: %s", to, body)
+def _from_for(channel: str) -> str:
+    if channel == "whatsapp":
+        return settings.whatsapp_from
+    return settings.twilio_from_number
+
+
+def send_message(to: str, body: str, *, channel: str = "sms") -> None:
+    """Send on `channel` ('sms' | 'whatsapp'). `to` is a bare E.164 number."""
+    if len(body) > MAX_CHARS:
+        body = body[: MAX_CHARS - 1] + "…"
+
+    from_ = _from_for(channel)
+    dest = f"whatsapp:{to}" if channel == "whatsapp" else to
+
+    if not settings.twilio_account_sid or not from_:
+        log.warning("Twilio %s not configured; would send to %s: %s", channel, dest, body)
         return
-    _client().messages.create(to=to, from_=settings.twilio_from_number, body=body)
+    _client().messages.create(to=dest, from_=from_, body=body)
+
+
+def send_sms(to: str, body: str) -> None:
+    send_message(to, body, channel="sms")
 
 
 def valid_signature(url: str, params: dict, signature: str) -> bool:
