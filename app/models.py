@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Float, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -30,13 +30,14 @@ class User(Base):
 
 class OAuthAccount(Base):
     __tablename__ = "oauth_accounts"
-    __table_args__ = (UniqueConstraint("user_id", "provider", name="uq_oauth_user_provider"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", "provider", "account_email", name="uq_oauth_account"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), index=True
-    )
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     provider: Mapped[str] = mapped_column(String(32), default="google")
+    account_email: Mapped[str] = mapped_column(String(320), default="")
     access_token: Mapped[str] = mapped_column(Text)
     refresh_token: Mapped[str | None] = mapped_column(Text, nullable=True)
     token_expiry: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -47,15 +48,84 @@ class OAuthAccount(Base):
     )
 
     user: Mapped[User] = relationship(back_populates="oauth_accounts")
+    sync_state: Mapped[GoogleSyncState | None] = relationship(
+        back_populates="account", cascade="all, delete-orphan", uselist=False
+    )
+
+
+class GoogleSyncState(Base):
+    """Per-connected-account incremental-sync cursors and push-channel bookkeeping."""
+
+    __tablename__ = "google_sync_state"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("oauth_accounts.id", ondelete="CASCADE"), unique=True
+    )
+    gmail_history_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    gmail_watch_expiration: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    calendar_sync_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    calendar_channel_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    calendar_resource_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    calendar_channel_expiration: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_gmail_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_calendar_sync_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    account: Mapped[OAuthAccount] = relationship(back_populates="sync_state")
+
+
+class TimelineItem(Base):
+    """The canonical event log: every ingested email, calendar event, or seeded row."""
+
+    __tablename__ = "timeline_items"
+    __table_args__ = (
+        UniqueConstraint("user_id", "source", "external_id", name="uq_timeline_item"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    source: Mapped[str] = mapped_column(String(24))  # gmail | gcal | seed | local
+    external_id: Mapped[str] = mapped_column(String(256))
+    kind: Mapped[str] = mapped_column(String(24))  # email | event
+    title: Mapped[str] = mapped_column(Text, default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    from_addr: Mapped[str] = mapped_column(String(400), default="")
+    to_addr: Mapped[str] = mapped_column(String(400), default="")
+    is_from_owner: Mapped[bool] = mapped_column(default=False)
+    location: Mapped[str | None] = mapped_column(Text, nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class LocationPing(Base):
+    """A location fix pushed from the user's phone (iOS Shortcut, OwnTracks, WhatsApp pin)."""
+
+    __tablename__ = "location_pings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    lat: Mapped[float] = mapped_column(Float)
+    lon: Mapped[float] = mapped_column(Float)
+    accuracy_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    source: Mapped[str] = mapped_column(String(32), default="manual")
+    place: Mapped[str | None] = mapped_column(Text, nullable=True)  # reverse-geocoded label
+    area: Mapped[str | None] = mapped_column(Text, nullable=True)  # neighborhood / city
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Message(Base):
     __tablename__ = "messages"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), index=True
-    )
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     role: Mapped[str] = mapped_column(String(16))  # "user" | "assistant"
     text: Mapped[str] = mapped_column(Text)
     channel: Mapped[str] = mapped_column(String(16), default="sms")
@@ -76,34 +146,6 @@ class Draft(Base):
     body: Mapped[str] = mapped_column(Text)
     external_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
-class SyntheticEmail(Base):
-    """Seeded inbox for the demo, used when CONTEXT_SOURCE=synthetic."""
-
-    __tablename__ = "synthetic_emails"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    sender: Mapped[str] = mapped_column(String(320))
-    recipient: Mapped[str] = mapped_column(String(320))
-    subject: Mapped[str] = mapped_column(Text)
-    body: Mapped[str] = mapped_column(Text)
-    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    is_from_owner: Mapped[bool] = mapped_column(default=False)
-
-
-class SyntheticEvent(Base):
-    """Seeded calendar for the demo, used when CONTEXT_SOURCE=synthetic."""
-
-    __tablename__ = "synthetic_events"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    title: Mapped[str] = mapped_column(Text)
-    location: Mapped[str | None] = mapped_column(Text, nullable=True)
-    start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class Nudge(Base):

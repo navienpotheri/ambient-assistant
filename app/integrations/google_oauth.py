@@ -37,43 +37,61 @@ def build_flow(state: str | None = None) -> Flow:
     return flow
 
 
-def _get_account(db: Session, user_id: int) -> OAuthAccount | None:
-    return db.scalar(
-        select(OAuthAccount).where(
-            OAuthAccount.user_id == user_id, OAuthAccount.provider == "google"
-        )
+def accounts_for_user(db: Session, user_id: int) -> list[OAuthAccount]:
+    return list(
+        db.scalars(
+            select(OAuthAccount)
+            .where(OAuthAccount.user_id == user_id, OAuthAccount.provider == "google")
+            .order_by(OAuthAccount.id)
+        ).all()
     )
 
 
-def save_credentials(db: Session, user_id: int, creds: Credentials) -> None:
-    acct = _get_account(db, user_id)
+def save_credentials(
+    db: Session, user_id: int, creds: Credentials, account_email: str
+) -> OAuthAccount:
+    acct = db.scalar(
+        select(OAuthAccount).where(
+            OAuthAccount.user_id == user_id,
+            OAuthAccount.provider == "google",
+            OAuthAccount.account_email == account_email,
+        )
+    )
     if acct is None:
-        acct = OAuthAccount(user_id=user_id, provider="google")
+        acct = OAuthAccount(user_id=user_id, provider="google", account_email=account_email)
         db.add(acct)
     acct.access_token = creds.token or ""
     if creds.refresh_token:
         acct.refresh_token = creds.refresh_token
-    acct.token_expiry = (
-        creds.expiry.replace(tzinfo=timezone.utc) if creds.expiry else None
-    )
+    acct.token_expiry = creds.expiry.replace(tzinfo=timezone.utc) if creds.expiry else None
     acct.scopes = " ".join(creds.scopes or settings.google_scopes)
     db.commit()
+    return acct
 
 
-def get_google_credentials(db: Session, user_id: int) -> Credentials:
-    acct = _get_account(db, user_id)
-    if acct is None or not acct.refresh_token:
-        raise GoogleNotConnected
-
+def credentials_for_account(db: Session, account: OAuthAccount) -> Credentials:
+    if not account.refresh_token:
+        raise GoogleNotConnected(f"{account.account_email or 'account'} has no refresh token")
     creds = Credentials(
-        token=acct.access_token or None,
-        refresh_token=acct.refresh_token,
+        token=account.access_token or None,
+        refresh_token=account.refresh_token,
         token_uri=TOKEN_URI,
         client_id=settings.google_client_id,
         client_secret=settings.google_client_secret,
-        scopes=acct.scopes.split() or settings.google_scopes,
+        scopes=account.scopes.split() or settings.google_scopes,
     )
     if not creds.valid:
         creds.refresh(Request())
-        save_credentials(db, user_id, creds)
+        account.access_token = creds.token or ""
+        account.token_expiry = (
+            creds.expiry.replace(tzinfo=timezone.utc) if creds.expiry else None
+        )
+        db.commit()
     return creds
+
+
+def primary_credentials(db: Session, user_id: int) -> Credentials:
+    accts = accounts_for_user(db, user_id)
+    if not accts:
+        raise GoogleNotConnected("no Google account connected")
+    return credentials_for_account(db, accts[0])

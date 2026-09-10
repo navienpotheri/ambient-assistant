@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.models import Message, Nudge, SyntheticEmail
+from app.models import Message, Nudge, TimelineItem
 from app.proactivity import build_digest, run_sweep
 from app.proactivity.detectors import awaiting_reply, deadline_from_email, promise_made
 from app.proactivity.policy import PolicyConfig, decide
@@ -103,21 +103,22 @@ def test_policy_suppresses_low_value():
 # ---- engine (sqlite) ----------------------------------------------------
 
 @pytest.fixture()
-def synthetic(monkeypatch, db, user):
-    monkeypatch.setattr("app.proactivity.engine.settings.context_source", "synthetic", raising=False)
-    monkeypatch.setattr("app.integrations.twilio_client.settings.twilio_account_sid", "", raising=False)
-    rows = [
-        SyntheticEmail(user_id=user.id, sender=OWNER, recipient="Sam <sam@nw.co>",
-                       subject="Board deck", body="I'll get you the deck by Friday, promise.",
-                       sent_at=NOW - timedelta(days=6), is_from_owner=True),
-        SyntheticEmail(user_id=user.id, sender="Sam <sam@nw.co>", recipient=OWNER,
-                       subject="Re: Board deck", body="Any update? Board packet goes out Monday.",
-                       sent_at=NOW - timedelta(days=1), is_from_owner=False),
-        SyntheticEmail(user_id=user.id, sender="Priya <priya@h.studio>", recipient=OWNER,
-                       subject="Scoping", body="Let me know your thoughts on the brief.",
-                       sent_at=NOW - timedelta(days=3), is_from_owner=False),
-    ]
-    db.add_all(rows)
+def synthetic(db, user):
+    def item(eid, frm, to, subject, body, days_ago, from_owner=False):
+        return TimelineItem(
+            user_id=user.id, source="seed", external_id=eid, kind="email",
+            title=subject, body=body, from_addr=frm, to_addr=to,
+            is_from_owner=from_owner, occurred_at=NOW - timedelta(days=days_ago), data={},
+        )
+
+    db.add_all([
+        item("d1", OWNER, "Sam <sam@nw.co>", "Board deck",
+             "I'll get you the deck by Friday, promise.", 6, from_owner=True),
+        item("d2", "Sam <sam@nw.co>", OWNER, "Re: Board deck",
+             "Any update? Board packet goes out Monday.", 1),
+        item("d3", "Priya <priya@h.studio>", OWNER, "Scoping",
+             "Let me know your thoughts on the brief.", 3),
+    ])
     db.commit()
     return user
 

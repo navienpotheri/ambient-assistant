@@ -1,34 +1,65 @@
-"""End-to-end check of the computer-use loop against the local mock reservation site.
+"""End-to-end check of the computer-use loop against the local mock sites.
 
-Uses a scripted stand-in for Claude (no API calls) but a real headless Chromium, so it
-exercises the snapshot -> action -> Playwright wiring and the mock's state transitions.
+Scripted stand-in for Claude (no API calls) driving a real headless Chromium, so it
+exercises the snapshot -> action -> Playwright wiring and each mock's state transitions.
 """
 
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 
-from pathlib import Path  # noqa: E402
-
 from app.integrations import web_action  # noqa: E402
 
-MOCK_URL = (Path(__file__).resolve().parent.parent / "app" / "mock" / "resy.html").as_uri()
+_MOCK_DIR = Path(__file__).resolve().parent.parent / "app" / "mock"
 
-# (element-label substring, action, value) - refs are resolved from the live snapshot.
-PLAN = [
-    ("area", "fill", "near 210 Bryant St, San Francisco"),
-    ("find tables", "click", None),
-    ("book", "click", None),
-    ("date", "fill", "Thursday"),
-    ("time", "fill", "7:00 PM"),
-    ("party size", "fill", "2"),
-    ("name", "fill", "Alex Rivera"),
-    ("confirm reservation", "click", None),
-]
+
+def _uri(name: str) -> str:
+    return (_MOCK_DIR / f"{name}.html").as_uri()
+
+
+# (label substring, action, value) - refs resolved from the live snapshot each step.
+PLANS = {
+    "resy": (
+        [
+            ("area", "fill", "210 Bryant St"),
+            ("find tables", "click", None),
+            ("book", "click", None),
+            ("date", "fill", "Thursday"),
+            ("time", "fill", "7:00 PM"),
+            ("party size", "fill", "2"),
+            ("name", "fill", "Alex Rivera"),
+            ("confirm reservation", "click", None),
+        ],
+        "RES-7Q2K",
+    ),
+    "food": (
+        [
+            ("address", "fill", "80 Langton St"),
+            ("find food", "click", None),
+            ("order", "click", None),
+            ("dish", "fill", "thai green curry"),
+            ("name", "fill", "Alex Rivera"),
+            ("place order", "click", None),
+        ],
+        "FOOD-3K9P",
+    ),
+    "movies": (
+        [
+            ("area", "fill", "downtown"),
+            ("find showtimes", "click", None),
+            ("select", "click", None),
+            ("seats", "fill", "2"),
+            ("name", "fill", "Alex Rivera"),
+            ("confirm booking", "click", None),
+        ],
+        "MOV-7T2X",
+    ),
+}
 
 
 class _Block:
@@ -37,40 +68,37 @@ class _Block:
 
 
 class ScriptedClient:
-    """Pops the plan in order; resolves each element ref from the latest snapshot text."""
-
-    def __init__(self):
+    def __init__(self, plan, code):
         self.messages = self
-        self._step = 0
+        self._plan = list(plan)
+        self._code = code
+        self._i = 0
 
     def create(self, **kwargs):
         text = kwargs["messages"][-1]["content"]
         text = text if isinstance(text, str) else ""
-
-        if self._step >= len(PLAN):
-            code = re.search(r"(RES-\S+)", text)
-            summary = f"Booked. Confirmation {code.group(1)}" if code else "done"
-            return _resp("done", summary=summary)
-
-        label, action, value = PLAN[self._step]
-        self._step += 1
+        if self._i >= len(self._plan):
+            m = re.search(re.escape(self._code), text)
+            return self._resp("done", summary=f"Done. {m.group(0) if m else ''}")
+        label, action, value = self._plan[self._i]
+        self._i += 1
         ref = _ref_for(text, label)
         assert ref is not None, f"no element matching {label!r} in:\n{text}"
-        return _resp(action, ref=ref, value=value)
+        return self._resp(action, ref=ref, value=value)
 
-
-def _resp(action, ref=None, value=None, summary=None):
-    inp = {"action": action}
-    if ref is not None:
-        inp["ref"] = ref
-    if value is not None:
-        inp["value"] = value
-    if summary is not None:
-        inp["summary"] = summary
-    return _Block(
-        stop_reason="tool_use",
-        content=[_Block(type="tool_use", id=f"t{action}", name="browser_action", input=inp)],
-    )
+    @staticmethod
+    def _resp(action, ref=None, value=None, summary=None):
+        inp = {"action": action}
+        if ref is not None:
+            inp["ref"] = ref
+        if value is not None:
+            inp["value"] = value
+        if summary is not None:
+            inp["summary"] = summary
+        return _Block(
+            stop_reason="tool_use",
+            content=[_Block(type="tool_use", id="t", name="browser_action", input=inp)],
+        )
 
 
 def _ref_for(text: str, label: str) -> int | None:
@@ -80,20 +108,22 @@ def _ref_for(text: str, label: str) -> int | None:
     return None
 
 
-def test_books_a_table_end_to_end():
+@pytest.mark.parametrize("mock", list(PLANS))
+def test_web_action_completes_each_mock(mock):
+    plan, code = PLANS[mock]
     try:
         outcome = web_action.run_web_task(
-            "Book a table for 2 on Thursday at 7pm near 210 Bryant St",
-            MOCK_URL,
-            client=ScriptedClient(),
+            f"complete the {mock} flow",
+            _uri(mock),
+            client=ScriptedClient(plan, code),
             headless=True,
             max_steps=20,
         )
     except web_action.WebActionUnavailable as exc:
         pytest.skip(str(exc))
-    except Exception as exc:  # noqa: BLE001 - missing browser binary, sandbox limits, etc.
+    except Exception as exc:  # noqa: BLE001
         if "playwright install" in str(exc).lower() or "executable doesn't exist" in str(exc).lower():
             pytest.skip(f"Chromium not available: {exc}")
         raise
 
-    assert "RES-7Q2K" in outcome
+    assert code in outcome

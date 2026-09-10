@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forklift - delivery</title>
+<style>
+  body { font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         margin: 0; background: #fbf9f4; color: #1b1a17; }
+  header { padding: 20px 28px; border-bottom: 1px solid #e7dfce; font-weight: 700; font-size: 20px; }
+  main { max-width: 640px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 22px; margin: 0 0 16px; }
+  label { display: block; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em;
+          color: #6b6350; margin: 16px 0 6px; }
+  input { width: 100%; padding: 11px 13px; font: inherit; border: 1px solid #cfc3ac;
+          border-radius: 8px; background: #fff; box-sizing: border-box; }
+  button { margin-top: 20px; padding: 11px 20px; font: inherit; font-weight: 600; border: 0;
+           border-radius: 8px; background: #d2691e; color: #fff; cursor: pointer; }
+  button.secondary { background: #efe6d5; color: #1b1a17; margin-top: 0; }
+  .card { border: 1px solid #e7dfce; border-radius: 12px; padding: 16px 18px; margin: 14px 0;
+          background: #fff; display: flex; justify-content: space-between; align-items: center; }
+  .card h3 { margin: 0 0 4px; font-size: 17px; }
+  .card p { margin: 0; color: #6b6350; font-size: 14px; }
+  .done { border: 1px solid #7faa86; background: #eef6ef; border-radius: 12px; padding: 22px; font-size: 17px; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<header>Forklift</header>
+<main>
+  <section id="search">
+    <h1>Where to?</h1>
+    <label for="addr">Delivery address</label>
+    <input id="addr" aria-label="address" placeholder="Street address">
+    <button id="go">Find food</button>
+  </section>
+
+  <section id="results" hidden>
+    <h1>Delivering to you now</h1>
+    <div class="card"><div><h3>Bangkok House</h3><p>Thai &middot; 25&ndash;35 min</p></div>
+      <button class="secondary pick" data-name="Bangkok House">Order</button></div>
+    <div class="card"><div><h3>Nonna's Kitchen</h3><p>Italian &middot; 30&ndash;40 min</p></div>
+      <button class="secondary pick" data-name="Nonna's Kitchen">Order</button></div>
+    <div class="card"><div><h3>Green Bowl</h3><p>Salads &middot; 20&ndash;30 min</p></div>
+      <button class="secondary pick" data-name="Green Bowl">Order</button></div>
+  </section>
+
+  <section id="form" hidden>
+    <h1 id="form-title">Order</h1>
+    <label for="dish">What do you want?</label>
+    <input id="dish" aria-label="dish" placeholder="Dish">
+    <label for="name">Name for the order</label>
+    <input id="name" aria-label="name" placeholder="Full name">
+    <button id="confirm">Place order</button>
+  </section>
+
+  <section id="confirmation" hidden><div class="done" id="done-msg"></div></section>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let place = "";
+  $("go").addEventListener("click", () => { $("search").hidden = true; $("results").hidden = false; });
+  document.querySelectorAll(".pick").forEach((b) => b.addEventListener("click", () => {
+    place = b.dataset.name;
+    $("form-title").textContent = "Order from " + place;
+    $("results").hidden = true; $("form").hidden = false;
+  }));
+  $("confirm").addEventListener("click", () => {
+    const dish = $("dish").value || "your order";
+    const name = $("name").value || "you";
+    $("form").hidden = true; $("confirmation").hidden = false;
+    $("done-msg").textContent =
+      "Order confirmed at " + place + " for " + name + ": " + dish +
+      ". Delivery in ~35 min. Confirmation code FOOD-3K9P.";
+  });
+</script>
+</body>
+</html>

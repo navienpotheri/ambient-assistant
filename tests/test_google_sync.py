@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from app.ingest.google_sync import sync_account
+from app.models import OAuthAccount, TimelineItem
+
+NOW = datetime(2026, 9, 20, 12, 0, tzinfo=timezone.utc)
+
+
+def _msg(mid, frm, to, subject, snippet, sent=False):
+    return {
+        "id": mid,
+        "thread_id": f"th-{mid}",
+        "from": frm,
+        "to": to,
+        "subject": subject,
+        "snippet": snippet,
+        "date": NOW,
+        "is_from_owner": sent,
+    }
+
+
+class FakeGmail:
+    def __init__(self):
+        self.msgs: dict[str, dict] = {}
+        self.backfill_ids: list[str] = []
+        self.history: dict[str, tuple[list[str], str]] = {}
+        self.hid = "100"
+
+    def current_history_id(self):
+        return self.hid
+
+    def email_address(self):
+        return "me@example.com"
+
+    def list_message_ids_since(self, after_epoch_s):
+        return list(self.backfill_ids)
+
+    def history_since(self, start):
+        return self.history.get(start, ([], start))
+
+    def get_message(self, mid):
+        return self.msgs[mid]
+
+    def start_watch(self, topic):
+        return {"expiration": "99999999999000", "historyId": self.hid}
+
+
+class FakeCalendar:
+    def __init__(self, batches):
+        self._batches = batches
+        self._i = 0
+
+    def list_events(self, sync_token=None, time_min=None):
+        batch = self._batches[min(self._i, len(self._batches) - 1)]
+        self._i += 1
+        return batch
+
+    def start_watch(self, cb, cid, tok):
+        return {"resourceId": "res-1", "expiration": "99999999999000"}
+
+    def stop_channel(self, cid, rid):
+        pass
+
+
+def _event(eid, summary, start, status="confirmed"):
+    return {
+        "id": eid,
+        "status": status,
+        "summary": summary,
+        "description": "",
+        "location": None,
+        "organizer": "me@example.com",
+        "self_organized": True,
+        "start": start,
+        "end": start,
+    }
+
+
+def _account(db, user):
+    acct = OAuthAccount(
+        user_id=user.id, provider="google", account_email="me@example.com",
+        access_token="a", refresh_token="r",
+    )
+    db.add(acct)
+    db.commit()
+    return acct
+
+
+def test_gmail_backfill_then_incremental(db, user):
+    acct = _account(db, user)
+    g = FakeGmail()
+    g.backfill_ids = ["m1", "m2"]
+    g.msgs = {
+        "m1": _msg("m1", "Sam <sam@x.co>", "me@example.com", "Hi", "hello there"),
+        "m2": _msg("m2", "me@example.com", "Sam <sam@x.co>", "Re: Hi", "replying", sent=True),
+    }
+    cal = FakeCalendar([([], "tok-1")])
+
+    sync_account(db, user.id, acct, gmail=g, calendar=cal)
+    emails = db.query(TimelineItem).filter(TimelineItem.kind == "email").all()
+    assert {e.external_id for e in emails} == {"m1", "m2"}
+    assert acct.sync_state.gmail_history_id == "100"
+    assert next(e for e in emails if e.external_id == "m2").is_from_owner is True
+
+    # incremental: one new message since historyId 100
+    g.history["100"] = (["m3"], "140")
+    g.msgs["m3"] = _msg("m3", "Priya <p@y.co>", "me@example.com", "SOW", "need the sow")
+    sync_account(db, user.id, acct, gmail=g, calendar=cal)
+    assert db.query(TimelineItem).filter(TimelineItem.kind == "email").count() == 3
+    assert acct.sync_state.gmail_history_id == "140"
+
+
+def test_calendar_sync_and_cancellation(db, user):
+    acct = _account(db, user)
+    g = FakeGmail()
+    g.msgs = {}
+    cal = FakeCalendar([
+        ([_event("e1", "Standup", "2026-09-21T09:00:00+00:00"),
+          _event("e2", "1:1", "2026-09-22T15:00:00+00:00")], "ctok-1"),
+        ([_event("e1", "Standup", "2026-09-21T09:00:00+00:00", status="cancelled")], "ctok-2"),
+    ])
+
+    sync_account(db, user.id, acct, gmail=g, calendar=cal)
+    assert db.query(TimelineItem).filter(TimelineItem.kind == "event").count() == 2
+    assert acct.sync_state.calendar_sync_token == "ctok-1"
+
+    sync_account(db, user.id, acct, gmail=g, calendar=cal)
+    remaining = db.query(TimelineItem).filter(TimelineItem.kind == "event").all()
+    assert {e.external_id for e in remaining} == {"e2"}
+    assert acct.sync_state.calendar_sync_token == "ctok-2"

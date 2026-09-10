@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 
@@ -18,6 +19,16 @@ class CalEvent:
     end: str
     title: str
     location: str | None = None
+
+
+@dataclass
+class LocationView:
+    lat: float
+    lon: float
+    place: str | None
+    area: str | None
+    updated_at: datetime
+    source: str
 
 
 class ContextNotConnected(Exception):
@@ -38,3 +49,5 @@ class ContextProvider(Protocol):
     def add_event(
         self, title: str, start_iso: str, end_iso: str, location: str | None = None
     ) -> str: ...
+
+    def latest_location(self) -> LocationView | None: ...

@@ -1,7 +1,7 @@
 """The sweep: triggers -> detectors -> candidates -> policy -> outputs.
 
-Runs on a clock (see scripts/run_sweep.py), not on a request. Phase 0 works on the
-synthetic timeline; a Google-backed timeline is a Phase 1 add.
+Runs on a clock (see scripts/run_sweep.py), not on a request. Reads the canonical
+timeline, so it works the same whether items were seeded or ingested from Google.
 """
 
 from __future__ import annotations
@@ -14,11 +14,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.ingest import timeline as tlq
 from app.integrations.twilio_client import send_sms
-from app.models import Message, Nudge, SyntheticEmail, SyntheticEvent, User
+from app.models import Message, Nudge, User
 from app.proactivity.detectors import ALL_DETECTORS, meeting_prep
 from app.proactivity.policy import PolicyConfig, decide
-from app.proactivity.types import Candidate, TLEmail, TLEvent, Timeline
+from app.proactivity.types import Candidate, Timeline
 
 log = logging.getLogger(__name__)
 
@@ -41,27 +42,10 @@ class SweepResult:
 
 
 def _load_timeline(db: Session, user_id: int) -> Timeline:
-    emails = [
-        TLEmail(
-            sender=r.sender,
-            recipient=r.recipient,
-            subject=r.subject,
-            body=r.body,
-            sent_at=_aware(r.sent_at),
-            is_from_owner=r.is_from_owner,
-        )
-        for r in db.scalars(
-            select(SyntheticEmail).where(SyntheticEmail.user_id == user_id)
-        ).all()
-    ]
-    events = [
-        TLEvent(title=r.title, location=r.location, start_at=_aware(r.start_at), end_at=_aware(r.end_at))
-        for r in db.scalars(
-            select(SyntheticEvent).where(SyntheticEvent.user_id == user_id)
-        ).all()
-    ]
-    owner_email = settings.owner_email or "you@example.com"
-    return Timeline(owner_email=owner_email.lower(), emails=emails, events=events)
+    owner_email = (settings.owner_email or "you@example.com").lower()
+    emails = [tlq.to_tl_email(it, owner_email) for it in tlq.emails(db, user_id)]
+    events = [tlq.to_tl_event(it) for it in tlq.events(db, user_id)]
+    return Timeline(owner_email=owner_email, emails=emails, events=events)
 
 
 def _recent_keys(db: Session, user_id: int, now: datetime, days: int) -> set[str]:
@@ -92,10 +76,9 @@ def run_sweep(
     db: Session, user_id: int, *, now: datetime | None = None, send: bool = True
 ) -> SweepResult:
     now = now or _utcnow()
-    if settings.context_source != "synthetic":
-        return SweepResult(now=now, skipped="proactivity runs on the synthetic timeline only in Phase 0")
-
     tl = _load_timeline(db, user_id)
+    if not tl.emails and not tl.events:
+        return SweepResult(now=now, skipped="timeline is empty - nothing to sweep")
 
     candidates: list[Candidate] = []
     for detector in ALL_DETECTORS:

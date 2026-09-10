@@ -1,20 +1,22 @@
-# Ambient Assistant — Phase 0
+# Ambient Assistant
 
-An AI assistant you text. It answers from your Gmail and Google Calendar, and can draft
-(never send) email. One user — you.
+An AI assistant you text. It ingests your Gmail, Calendar, and phone location into one
+timeline, answers from it, drafts email, books things via a browser agent, and nudges you
+proactively.
 
 ```
 SMS  ->  /webhooks/sms  ->  agent loop (Claude + tools)  ->  SMS reply
-                                   |
-                     search_email / get_calendar / draft_email  ->  Google APIs
-```
 
-**Phase 0 exit criterion:** you text a question and get a useful answer grounded in your mail.
+Gmail push / poll  ->  \
+Calendar watch / poll ->  timeline_items  ->  agent tools + proactivity sweep
+/ingest/location    ->  /
+```
 
 ## Stack
 
-FastAPI · Postgres (pgvector image, for Phase 1) · Anthropic SDK · Twilio SMS ·
-Google OAuth. Tables are created on boot; Alembic comes in Phase 1.
+FastAPI · Postgres + pgvector · Anthropic SDK · Twilio SMS · Google OAuth (Gmail + Calendar,
+multi-account) · Playwright (computer use). No GPU, no self-hosted models. Tables created on
+boot; Alembic in Phase 1.
 
 ## Setup
 
@@ -62,16 +64,47 @@ In Google Cloud: create an OAuth **Web application** client, enable the Gmail AP
 Google Calendar API, add `<ngrok>/oauth/google/callback` as an authorized redirect URI,
 and add yourself as a test user on the consent screen. Put the client id/secret in `.env`.
 
-Then visit `https://<ngrok>/oauth/google/start` in a browser and approve.
+Then visit `https://<ngrok>/oauth/google/start` and approve — repeat for **each** Google
+account you want ingested. Connecting an account kicks off a backfill of the last
+`GMAIL_BACKFILL_DAYS` (default 90).
+
+## Ingestion
+
+Everything the assistant reads lives in one table, `timeline_items`.
+
+```bash
+python -m scripts.sync_google              # poll all accounts + renew push channels
+python -m scripts.sync_google --no-watches # poll only
+```
+
+Wire `sync_google` to cron every ~10-15 min. **Push** (lower latency) is optional and
+layered on top:
+
+- **Gmail** — needs a Pub/Sub topic. Set `GOOGLE_PUBSUB_TOPIC=projects/<p>/topics/<t>`, grant
+  `gmail-api-push@system.gserviceaccount.com` the Publisher role, add a push subscription to
+  `https://<domain>/webhooks/gmail?token=<INGEST_TOKEN>`.
+- **Calendar** — needs a verified public HTTPS domain (Google Cloud → Domain verification).
+  Once `PUBLIC_BASE_URL` is `https://` and verified, `sync_google` registers the channel.
+
+Until you have a verified domain, polling covers both.
+
+### Location
+
+`POST /ingest/location` with header `X-Ingest-Token: <INGEST_TOKEN>` and body
+`{"lat":..., "lon":..., "accuracy":..., "source":"shortcut"}`. Drive it from an iOS/Android
+Shortcut automation, OwnTracks, or a WhatsApp location pin (once WhatsApp is wired). Coords
+are reverse-geocoded via OSM Nominatim. The `where_is_the_user` tool reads the latest fix.
 
 ## Use
 
 Text your Twilio number:
 
 - "what's on my calendar tomorrow?"
-- "did Sam ever reply about the invoice?"
-- "draft a reply to the last email from Priya saying I'll have it Friday"
+- "did Sam ever reply about the deck?"
+- "draft a reply to Priya saying I'll have the SOW Friday"
 - "book us dinner Thursday at 7 near 210 Bryant St"
+- "order me thai food to the office"
+- "book 2 movie tickets near me tonight"
 
 ## Demo mode (no Google needed)
 
@@ -89,11 +122,10 @@ python -m scripts.seed_demo        # loads the demo scenario for OWNER_PHONE
 uvicorn app.main:app --reload --port 8000
 ```
 
-The scenario (`app/context/scenarios.py`) covers all four demo beats: a Priya SOW thread, a
-deck promised to Sam by Friday, a lease reminder, a flight confirmation, and a calendar with
-room Thursday evening. The `book_reservation` tool drives a real Chromium against
-`/mock/resy` — a self-contained fake reservation site — so the booking flow is reproducible
-across takes.
+The scenario (`app/context/scenarios.py`) seeds `timeline_items` (source `seed`) covering all
+four demo beats. The `book_reservation` / `order_food` / `book_movie` tools drive a real
+Chromium against `/mock/resy`, `/mock/food`, `/mock/movies` — self-contained fake sites — so
+the action flows are reproducible across takes.
 
 ## Proactivity engine
 
@@ -127,43 +159,38 @@ draft it?"*
 pytest
 ```
 
-Tests use a fake Anthropic client — no network, no keys needed. `test_web_action` drives a
-real headless Chromium against the mock site (skipped if Chromium isn't installed).
+Tests use a fake Anthropic client and fake Google readers — no network, no keys needed.
+`test_web_action` drives a real headless Chromium against the mock sites (skipped if Chromium
+isn't installed).
 
 ## Layout
 
 ```
 app/
   main.py              FastAPI app + table creation
-  config.py            env-backed settings
-  db.py  models.py     SQLAlchemy engine and models
-  users.py             owner lookup
-  agent/
-    loop.py            the tool-calling loop
-    tools.py           tool specs + dispatch
-    prompts.py         system prompt
+  config.py  db.py  models.py  users.py
+  agent/               loop.py · tools.py · prompts.py
   context/
-    base.py            ContextProvider protocol + EmailHit / CalEvent
-    google_provider.py real Gmail + Calendar
-    synthetic_provider.py  seeded demo data (search, events, drafts)
-    scenarios.py       the demo dataset
-  integrations/
-    google_oauth.py    OAuth flow + credential refresh
-    gmail.py  gcal.py  Gmail search / draft, Calendar list
-    twilio_client.py   send SMS, validate webhook signature
-    web_action.py      computer-use loop (Claude + Playwright over an a11y snapshot)
-  mock/resy.html       self-contained fake reservation site for the demo
-  proactivity/
-    detectors.py       signal detectors over the timeline
-    policy.py          value-vs-noise / dedup / rate-limit gate
-    engine.py          the sweep + morning digest
+    base.py            ContextProvider protocol + EmailHit / CalEvent / LocationView
+    provider.py        TimelineProvider - reads timeline_items, writes drafts/events
+    ranking.py         email query scoring
+    scenarios.py       the demo dataset (seeds timeline_items)
+  ingest/
+    timeline.py        upsert/query helpers + adapters
+    google_api.py      Gmail/Calendar API wrappers (network)
+    google_sync.py     backfill + incremental sync logic (network-free, takes readers)
+    watches.py         register/renew Gmail Pub/Sub + Calendar push channels
+    location.py        record ping + OSM reverse geocode
+    run.py             per-account orchestration
+  integrations/        google_oauth.py · gmail.py · gcal.py · twilio_client.py · web_action.py
+  mock/                resy.html · food.html · movies.html
+  proactivity/         detectors.py · policy.py · engine.py
   routes/
-    sms.py             inbound webhook -> background task -> reply
-    oauth.py           /oauth/google/start + /callback
-    mock.py            serves /mock/resy
-    health.py          / and /health
+    sms.py oauth.py mock.py health.py
+    ingest.py          /webhooks/gmail · /webhooks/calendar · /ingest/location
 scripts/
-  seed_demo.py         seed the synthetic inbox + calendar
+  seed_demo.py         seed the demo timeline
+  sync_google.py       poll accounts + renew watches (cron)
   run_sweep.py         one proactivity sweep
   send_digest.py       bundle held items into one SMS
 ```

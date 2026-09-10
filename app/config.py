@@ -23,8 +23,17 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-sonnet-5"
 
-    # "google" reads real Gmail/Calendar; "synthetic" reads the seeded demo dataset.
+    # "google" syncs real Gmail/Calendar; "synthetic" runs on the seeded demo dataset.
+    # Both read from the same timeline table.
     context_source: str = "google"
+
+    # Ingestion.
+    gmail_backfill_days: int = 90
+    calendar_backfill_days: int = 30
+    google_pubsub_topic: str = ""  # projects/<proj>/topics/<topic> - for Gmail push
+    ingest_token: str = ""  # shared secret for /ingest/* and /webhooks/* endpoints
+    nominatim_url: str = "https://nominatim.openstreetmap.org"
+    nominatim_user_agent: str = "ambient-assistant/0.1 (beta)"
 
     # Computer-use action agent.
     web_action_headless: bool = True
