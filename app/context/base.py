@@ -1,0 +1,40 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Protocol
+
+
+@dataclass
+class EmailHit:
+    sender: str
+    date: str
+    subject: str
+    snippet: str
+
+
+@dataclass
+class CalEvent:
+    start: str
+    end: str
+    title: str
+    location: str | None = None
+
+
+class ContextNotConnected(Exception):
+    """Raised when the backing data source (e.g. Google) is not connected."""
+
+    def __init__(self, hint: str) -> None:
+        self.hint = hint
+        super().__init__(hint)
+
+
+class ContextProvider(Protocol):
+    def search_email(self, query: str, max_results: int) -> list[EmailHit]: ...
+
+    def upcoming_events(self, days_ahead: int) -> list[CalEvent]: ...
+
+    def create_draft(self, to: str, subject: str, body: str) -> str: ...
+
+    def add_event(
+        self, title: str, start_iso: str, end_iso: str, location: str | None = None
+    ) -> str: ...

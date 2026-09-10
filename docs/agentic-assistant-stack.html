@@ -1,0 +1,571 @@
+<title>Agentic Assistant Stack</title>
+<meta name="description" content="Deck-ready architecture: the tiered model stack, the proactivity engine, and the MVP demo script.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Newsreader:ital,wght@0,400;0,500;1,400&display=swap">
+
+<style>
+  :root {
+    --bg: #ECEFF0;
+    --surface: #F7F9F9;
+    --surface-2: #E2E7E8;
+    --surface-3: #D5DCDD;
+    --text: #171E22;
+    --text-muted: #55636A;
+    --line: #C4CED0;
+    --line-soft: #D6DDDE;
+    --primary: #2E5468;
+    --link: #275061;
+    --accent: #A96C2C;
+    --accent-soft: #ECDFCD;
+    --frontier: #545F98;
+    --frontier-soft: #E0E2EE;
+    --good: #3B7A4E;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #10151A;
+      --surface: #192025;
+      --surface-2: #232C31;
+      --surface-3: #2C363C;
+      --text: #E5EBEC;
+      --text-muted: #97A5AB;
+      --line: #313D42;
+      --line-soft: #263035;
+      --primary: #7FA8BE;
+      --link: #93BFD3;
+      --accent: #CE9457;
+      --accent-soft: #382B1C;
+      --frontier: #9AA4DA;
+      --frontier-soft: #242741;
+      --good: #6EB182;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #10151A;
+    --surface: #192025;
+    --surface-2: #232C31;
+    --surface-3: #2C363C;
+    --text: #E5EBEC;
+    --text-muted: #97A5AB;
+    --line: #313D42;
+    --line-soft: #263035;
+    --primary: #7FA8BE;
+    --link: #93BFD3;
+    --accent: #CE9457;
+    --accent-soft: #382B1C;
+    --frontier: #9AA4DA;
+    --frontier-soft: #242741;
+    --good: #6EB182;
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Newsreader", Georgia, "Times New Roman", serif;
+    font-size: 1.0625rem;
+    line-height: 1.66;
+    font-synthesis: none;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    max-width: 44rem;
+    margin: 0 auto;
+    padding: clamp(2rem, 5vw, 4.5rem) clamp(1.15rem, 4vw, 2rem) 4rem;
+  }
+
+  h1, h2, h3 {
+    font-family: "Archivo", "Helvetica Neue", Arial, sans-serif;
+    color: var(--text);
+    text-wrap: balance;
+    line-height: 1.16;
+    margin: 0;
+  }
+  h1 { font-weight: 700; font-size: clamp(2.05rem, 5.2vw, 2.95rem); letter-spacing: -0.022em; }
+  h2 { font-weight: 600; font-size: clamp(1.4rem, 3.4vw, 1.7rem); letter-spacing: -0.012em; }
+  h3 { font-weight: 600; font-size: 1.05rem; letter-spacing: -0.004em; }
+  p { margin: 0; }
+  em { font-style: italic; }
+  strong { font-weight: 500; }
+  a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: 1px; }
+  a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+
+  .eyebrow {
+    font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+    font-size: 0.72rem; font-weight: 500; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--accent); margin: 0 0 0.7rem;
+  }
+  .mono { font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; }
+
+  header { border-bottom: 1px solid var(--line); padding-bottom: 1.9rem; margin-bottom: 2.6rem; }
+  header .kicker {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 0.74rem; letter-spacing: 0.13em; text-transform: uppercase;
+    color: var(--text-muted); margin: 0 0 1.05rem;
+  }
+  header .lede {
+    margin-top: 1.1rem; font-size: 1.2rem; line-height: 1.55;
+    color: var(--text); max-width: 35rem;
+  }
+  header .lede .term { font-style: italic; color: var(--primary); }
+  .meta {
+    margin-top: 1.4rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1.4rem;
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 0.76rem; letter-spacing: 0.04em; color: var(--text-muted);
+  }
+
+  section { margin-top: 3.1rem; }
+  .section-intro { max-width: 39rem; color: var(--text-muted); margin-top: 0.9rem; }
+  .section-intro strong { color: var(--text); }
+  section > p + p { margin-top: 0.9rem; }
+
+  /* ---- figures ---- */
+  figure { margin: 1.7rem 0 0; }
+  .figure-wide {
+    /* let the diagram breathe past the reading measure on wide viewports */
+    width: min(56rem, calc(100vw - 2.3rem));
+    margin-left: calc(min(56rem, calc(100vw - 2.3rem)) / -2 + 50%);
+  }
+  .diagram-frame {
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--surface);
+    padding: 1.15rem 1.15rem 1rem;
+    overflow-x: auto;
+  }
+  .diagram-frame svg { display: block; width: 100%; min-width: 640px; height: auto; }
+  figcaption {
+    margin-top: 0.7rem; font-size: 0.9rem; color: var(--text-muted); line-height: 1.5;
+    max-width: 44rem;
+  }
+
+  .d-label { fill: var(--text); font-family: "Archivo", sans-serif; font-weight: 600; font-size: 13px; }
+  .d-label-sm { fill: var(--text); font-family: "Archivo", sans-serif; font-weight: 600; font-size: 11.5px; }
+  .d-sub { fill: var(--text-muted); font-family: "IBM Plex Mono", monospace; font-size: 9.5px; }
+  .d-zone { fill: var(--text-muted); font-family: "IBM Plex Mono", monospace; font-size: 9px; letter-spacing: 0.16em; }
+  .d-cap { fill: var(--text-muted); font-family: "IBM Plex Mono", monospace; font-size: 9px; letter-spacing: 0.02em; }
+  .d-box { fill: var(--surface-2); stroke: var(--line); stroke-width: 1; }
+  .d-box-2 { fill: var(--surface-3); stroke: var(--line); stroke-width: 1; }
+  .d-frontier { fill: var(--frontier-soft); stroke: var(--frontier); stroke-width: 1.3; }
+  .d-frontier-text { fill: var(--frontier); font-family: "Archivo", sans-serif; font-weight: 600; font-size: 11.5px; }
+  .d-gate { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.3; }
+  .d-gate-text { fill: var(--accent); font-family: "Archivo", sans-serif; font-weight: 600; font-size: 12px; }
+  .d-flow { stroke: var(--text-muted); stroke-width: 1.4; fill: none; }
+  .d-flow-dash { stroke: var(--text-muted); stroke-width: 1.4; fill: none; stroke-dasharray: 4 3; }
+  .d-head { fill: var(--text-muted); }
+
+  /* ---- tiers / model table ---- */
+  .table-scroll { overflow-x: auto; margin-top: 1.5rem; border: 1px solid var(--line); border-radius: 5px; }
+  table { border-collapse: collapse; width: 100%; min-width: 36rem; font-size: 0.93rem; }
+  th, td { text-align: left; padding: 0.72rem 0.95rem; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+  thead th {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 0.66rem; font-weight: 500; letter-spacing: 0.11em; text-transform: uppercase;
+    color: var(--text-muted); background: var(--surface-2);
+  }
+  tbody tr:last-child td { border-bottom: 0; }
+  td:first-child { font-family: "Archivo", sans-serif; font-weight: 600; font-size: 0.9rem; }
+  td:nth-child(2) { color: var(--text); }
+  td:nth-child(3) { color: var(--text-muted); }
+  td .m { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 0.86rem; }
+
+  .stack-list { margin: 1.3rem 0 0; padding: 0; list-style: none; display: grid; gap: 1px; background: var(--line-soft); border: 1px solid var(--line-soft); border-radius: 5px; overflow: hidden; }
+  .stack-list li { background: var(--surface); padding: 0.85rem 1rem; display: grid; grid-template-columns: 8.5rem 1fr; gap: 0.15rem 0.9rem; }
+  .stack-list .k { font-family: "Archivo", sans-serif; font-weight: 600; font-size: 0.9rem; }
+  .stack-list .v { color: var(--text-muted); font-size: 0.95rem; }
+  .stack-list .v code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 0.85em; color: var(--text); }
+
+  /* ---- cost bars ---- */
+  .cost { margin-top: 1.5rem; display: grid; gap: 0.9rem; }
+  .cost-row { display: grid; grid-template-columns: 1fr; gap: 0.35rem; }
+  .cost-row .cr-label { font-size: 0.92rem; display: flex; justify-content: space-between; gap: 1rem; }
+  .cost-row .cr-label b { font-family: "Archivo", sans-serif; font-weight: 600; }
+  .cost-row .cr-label .amt { font-family: "IBM Plex Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; color: var(--text); }
+  .cr-track { height: 12px; background: var(--surface-2); border: 1px solid var(--line-soft); border-radius: 3px; overflow: hidden; }
+  .cr-fill { height: 100%; }
+  .cr-fill.base { background: var(--surface-3); width: 100%; }
+  .cr-fill.tiered { background: var(--good); width: 26%; }
+  .cost-note { margin-top: 0.4rem; font-size: 0.85rem; color: var(--text-muted); }
+
+  /* ---- proactivity capabilities ---- */
+  .caps { margin: 1.4rem 0 0; padding: 0; list-style: none; display: grid; gap: 0.85rem; }
+  .caps li { display: grid; grid-template-columns: auto 1fr; gap: 0.75rem; align-items: baseline; }
+  .caps .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); transform: translateY(-2px); }
+  .caps .c-name { font-family: "Archivo", sans-serif; font-weight: 600; font-size: 0.95rem; }
+  .caps .c-eg { color: var(--text-muted); }
+
+  /* ---- storyboard ---- */
+  .storyboard { margin: 1.6rem 0 0; padding: 0; list-style: none; counter-reset: shot; display: grid; gap: 1.5rem; }
+  .storyboard li {
+    position: relative; padding-left: 2.7rem;
+  }
+  .storyboard li::before {
+    counter-increment: shot; content: counter(shot);
+    position: absolute; left: 0; top: 0.05rem;
+    width: 1.7rem; height: 1.7rem; border-radius: 50%;
+    display: grid; place-items: center;
+    font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 0.82rem;
+    color: var(--accent); border: 1.5px solid var(--accent);
+  }
+  .storyboard .shot-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 0.8rem; }
+  .storyboard .shot-time { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 0.76rem; color: var(--text-muted); }
+  .storyboard .shot-title { font-family: "Archivo", sans-serif; font-weight: 600; font-size: 1.02rem; }
+  .storyboard dl { margin: 0.5rem 0 0; display: grid; grid-template-columns: 4.7rem 1fr; gap: 0.3rem 0.8rem; font-size: 0.95rem; }
+  .storyboard dt {
+    font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 0.72rem;
+    letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); padding-top: 0.18rem;
+  }
+  .storyboard dd { margin: 0; color: var(--text); }
+  .storyboard dd.said { color: var(--text); }
+  .storyboard dd.screen { color: var(--text-muted); }
+
+  .status { margin-top: 1.4rem; border-left: 2px solid var(--accent); padding: 0.2rem 0 0.2rem 1rem; }
+  .status p { color: var(--text-muted); font-size: 0.96rem; }
+  .status b { font-family: "Archivo", sans-serif; font-weight: 600; color: var(--text); }
+
+  footer {
+    margin-top: 4rem; padding-top: 1.4rem; border-top: 1px solid var(--line);
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 0.76rem; color: var(--text-muted); line-height: 1.7;
+  }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+  @media (max-width: 34rem) {
+    .stack-list li { grid-template-columns: 1fr; }
+    .storyboard dl { grid-template-columns: 1fr; }
+    .storyboard dt { padding-top: 0.35rem; }
+  }
+</style>
+
+<div class="wrap">
+
+  <header>
+    <p class="kicker">Architecture &middot; for the deck</p>
+    <h1>Agentic Assistant Stack</h1>
+    <p class="lede">
+      How the assistant is built: it <span class="term">ingests</span> your context, reasons over it
+      with a tiered model stack, and takes real actions &mdash; through APIs where they exist,
+      computer use where they don't &mdash; while a <span class="term">proactivity engine</span> works
+      the same context on its own clock.
+    </p>
+    <div class="meta">
+      <span>v0.1 &middot; draft</span>
+      <span>2026-09-10</span>
+      <span>Pairs with: Ambient Assistant Architecture</span>
+    </div>
+  </header>
+
+  <section id="system">
+    <p class="eyebrow">The system</p>
+    <h2>One diagram</h2>
+    <p class="section-intro">
+      The user sits on top; context flows in from the left; actions go out to the right. The
+      orchestrator is the only component that reasons, and it splits its work between a cheap
+      open model and a frontier model. The proactivity engine reads the same memory and pushes
+      work back in.
+    </p>
+
+    <figure class="figure-wide">
+      <div class="diagram-frame">
+        <svg viewBox="0 0 880 500" role="img" aria-label="The user talks to the orchestrator over SMS and voice. Context sources feed an ingestion step and a memory store. The orchestrator reasons using a cheap open-model router and a frontier-model planner, reads memory for context, and calls an action layer of API integrations and computer use. A proactivity engine reads memory on its own clock and sends nudges or queued actions back to the orchestrator.">
+          <defs>
+            <marker id="ar" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" class="d-head"/>
+            </marker>
+          </defs>
+
+          <!-- user -->
+          <rect x="352" y="16" width="176" height="42" rx="4" class="d-box"/>
+          <text x="440" y="35" text-anchor="middle" class="d-label">User</text>
+          <text x="440" y="49" text-anchor="middle" class="d-sub">SMS &middot; voice</text>
+          <path class="d-flow" d="M440 58 L440 92" marker-start="url(#ar)" marker-end="url(#ar)"/>
+          <text x="450" y="79" class="d-cap">asks / replies</text>
+
+          <!-- orchestrator container -->
+          <text x="352" y="108" class="d-zone">ORCHESTRATOR</text>
+          <rect x="352" y="114" width="200" height="196" rx="5" class="d-box"/>
+          <rect x="370" y="150" width="164" height="60" rx="4" class="d-box-2"/>
+          <text x="452" y="174" text-anchor="middle" class="d-label-sm">Router</text>
+          <text x="452" y="191" text-anchor="middle" class="d-sub">open model &middot; cheap calls</text>
+          <rect x="370" y="222" width="164" height="66" rx="4" class="d-frontier"/>
+          <text x="452" y="247" text-anchor="middle" class="d-frontier-text">Planner</text>
+          <text x="452" y="264" text-anchor="middle" class="d-sub">frontier &middot; multi-step reasoning</text>
+          <path class="d-flow" d="M452 210 L452 222" marker-end="url(#ar)"/>
+          <text x="462" y="219" class="d-cap">escalate</text>
+
+          <!-- sources -->
+          <text x="16" y="130" class="d-zone">CONTEXT</text>
+          <rect x="16" y="136" width="150" height="120" rx="5" class="d-box"/>
+          <text x="91" y="160" text-anchor="middle" class="d-label">Sources</text>
+          <text x="91" y="180" text-anchor="middle" class="d-sub">Gmail</text>
+          <text x="91" y="196" text-anchor="middle" class="d-sub">Calendar</text>
+          <text x="91" y="212" text-anchor="middle" class="d-sub">Slack</text>
+          <text x="91" y="228" text-anchor="middle" class="d-sub">Docs</text>
+
+          <rect x="200" y="120" width="120" height="52" rx="4" class="d-box"/>
+          <text x="260" y="141" text-anchor="middle" class="d-label-sm">Ingestion</text>
+          <text x="260" y="157" text-anchor="middle" class="d-sub">normalize &middot; hooks</text>
+
+          <rect x="200" y="196" width="120" height="96" rx="4" class="d-box"/>
+          <text x="260" y="222" text-anchor="middle" class="d-label-sm">Memory</text>
+          <text x="260" y="240" text-anchor="middle" class="d-sub">event log</text>
+          <text x="260" y="255" text-anchor="middle" class="d-sub">vectors</text>
+          <text x="260" y="270" text-anchor="middle" class="d-sub">entities &middot; loops</text>
+
+          <path class="d-flow" d="M166 180 L198 158" marker-end="url(#ar)"/>
+          <path class="d-flow" d="M260 172 L260 194" marker-end="url(#ar)"/>
+          <path class="d-flow" d="M320 244 L350 224" marker-end="url(#ar)"/>
+          <text x="300" y="214" class="d-cap">context</text>
+
+          <!-- action layer -->
+          <text x="600" y="108" class="d-zone">ACTIONS</text>
+          <rect x="600" y="114" width="180" height="128" rx="5" class="d-box"/>
+          <rect x="616" y="146" width="148" height="40" rx="4" class="d-box-2"/>
+          <text x="690" y="171" text-anchor="middle" class="d-label-sm">API integrations</text>
+          <rect x="616" y="192" width="148" height="42" rx="4" class="d-box-2"/>
+          <text x="690" y="211" text-anchor="middle" class="d-label-sm">Computer use</text>
+          <text x="690" y="226" text-anchor="middle" class="d-sub">browser agent</text>
+
+          <path class="d-flow" d="M552 190 L598 172" marker-end="url(#ar)"/>
+          <text x="556" y="182" class="d-cap">execute</text>
+          <path class="d-flow-dash" d="M598 220 L556 236 L556 300 L456 300 L456 288" marker-end="url(#ar)"/>
+          <text x="470" y="313" class="d-cap">result &rarr; confirm to user</text>
+
+          <!-- proactivity -->
+          <text x="300" y="366" class="d-zone">PROACTIVITY ENGINE</text>
+          <rect x="300" y="372" width="330" height="96" rx="5" class="d-box"/>
+          <text x="465" y="402" text-anchor="middle" class="d-label">Proactivity engine</text>
+          <text x="465" y="420" text-anchor="middle" class="d-sub">triggers &middot; detectors &middot; decision policy</text>
+          <text x="465" y="436" text-anchor="middle" class="d-sub">runs on a clock, not on a request</text>
+
+          <path class="d-flow" d="M260 292 L260 420 L298 420" marker-end="url(#ar)"/>
+          <text x="196" y="412" class="d-cap">sweep</text>
+          <path class="d-flow" d="M452 372 L452 312" marker-end="url(#ar)"/>
+          <text x="462" y="345" class="d-cap">nudge / queued action</text>
+        </svg>
+      </div>
+      <figcaption>
+        The one edge that matters: <strong>escalate</strong>. Most turns finish at the router on a
+        cheap open model; only turns that need real planning reach the frontier planner. Remove that
+        split and per-user cost roughly quadruples.
+      </figcaption>
+    </figure>
+  </section>
+
+  <section id="models">
+    <p class="eyebrow">Model stack</p>
+    <h2>What runs where</h2>
+    <p class="section-intro">
+      For the beta, the <strong>brain is a frontier API</strong> (Claude) behind a model-agnostic
+      interface &mdash; it is the most reliable at long-horizon, multi-step execution, which is what
+      breaks in a live demo. The open stack is the cost and independence story: swap it in tier by
+      tier once usage is real.
+    </p>
+
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr><th>Tier</th><th>Open options (early 2026)</th><th>Role</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Agentic brain</td>
+            <td class="m">Qwen3 &middot; Kimi K2 &middot; gpt-oss-120b &middot; GLM-4.6</td>
+            <td>Planning and tool use. Frontier API now; these are the self-host path.</td>
+          </tr>
+          <tr>
+            <td>GUI grounding</td>
+            <td class="m">UI-TARS-1.5 &middot; Qwen3-VL &middot; OS-Atlas</td>
+            <td>Screenshot &rarr; click / type for computer use. Benchmark on OSWorld.</td>
+          </tr>
+          <tr>
+            <td>Detectors</td>
+            <td class="m">Qwen3-8B &middot; gpt-oss-20b &middot; Mistral Small 3.2</td>
+            <td>High-volume classification for the proactivity sweep. Runs on your GPUs.</td>
+          </tr>
+          <tr>
+            <td>Context parsing</td>
+            <td class="m">Qwen2.5-VL &middot; InternVL3 &middot; docling</td>
+            <td>The ingestion pass: entities, commitments, preferences out of raw mail and docs.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <ul class="stack-list">
+      <li><span class="k">Orchestration</span><span class="v">LangGraph, or the Claude Agent SDK if committing to Claude &mdash; stateful graphs, checkpointing, human-in-the-loop.</span></li>
+      <li><span class="k">Durable actions</span><span class="v">Temporal underneath &mdash; retryable multi-step workflows with approval <code>wait</code> steps.</span></li>
+      <li><span class="k">Web computer use</span><span class="v"><code>browser-use</code> or Playwright + a cloud browser (Browserbase, Steel). Most real actions are web.</span></li>
+      <li><span class="k">Desktop</span><span class="v">Scrapybara or E2B desktop &mdash; only for non-web apps, and only once the web path is solid.</span></li>
+    </ul>
+
+    <div class="cost">
+      <div class="cost-row">
+        <div class="cr-label"><b>Every call &rarr; frontier model</b><span class="amt">~$35 / user / mo</span></div>
+        <div class="cr-track"><div class="cr-fill base"></div></div>
+      </div>
+      <div class="cost-row">
+        <div class="cr-label"><b>Tiered: open models do ~80%</b><span class="amt">~$9 / user / mo</span></div>
+        <div class="cr-track"><div class="cr-fill tiered"></div></div>
+      </div>
+      <p class="cost-note">Rough variable cost, before infrastructure. Illustrative &mdash; the ratio is the point, not the dollar figures.</p>
+    </div>
+  </section>
+
+  <section id="proactivity">
+    <p class="eyebrow">The differentiator</p>
+    <h2>The proactivity engine</h2>
+    <p class="section-intro">
+      A five-stage pipeline on its own clock, separate from the reactive path. Cheap detectors do
+      the watching; a single decision policy decides whether anything is worth interrupting the user
+      for.
+    </p>
+
+    <figure class="figure-wide">
+      <div class="diagram-frame">
+        <svg viewBox="0 0 880 300" role="img" aria-label="Five stages left to right. Triggers (clock, event, threshold) fire the pipeline. Detectors (unanswered question, promise made, meeting prep, and more) scan the timeline and emit signals. Those become structured candidates. A decision policy scores each on value versus noise, dedupes, and checks autonomy. Outputs are one of: a nudge, an act-then-confirm action, silent prep, or the morning digest.">
+          <defs>
+            <marker id="ar2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <path d="M0 0 L10 5 L0 10 z" class="d-head"/>
+            </marker>
+          </defs>
+
+          <rect x="16" y="96" width="132" height="96" rx="5" class="d-box"/>
+          <text x="82" y="122" text-anchor="middle" class="d-label-sm">Triggers</text>
+          <text x="82" y="141" text-anchor="middle" class="d-sub">clock</text>
+          <text x="82" y="156" text-anchor="middle" class="d-sub">event</text>
+          <text x="82" y="171" text-anchor="middle" class="d-sub">threshold</text>
+
+          <rect x="192" y="60" width="168" height="176" rx="5" class="d-box"/>
+          <text x="276" y="82" text-anchor="middle" class="d-label-sm">Detectors</text>
+          <rect x="206" y="94" width="140" height="26" rx="3" class="d-box-2"/>
+          <text x="276" y="111" text-anchor="middle" class="d-sub">unanswered question</text>
+          <rect x="206" y="126" width="140" height="26" rx="3" class="d-box-2"/>
+          <text x="276" y="143" text-anchor="middle" class="d-sub">promise you made</text>
+          <rect x="206" y="158" width="140" height="26" rx="3" class="d-box-2"/>
+          <text x="276" y="175" text-anchor="middle" class="d-sub">meeting needs prep</text>
+          <rect x="206" y="190" width="140" height="26" rx="3" class="d-box-2"/>
+          <text x="276" y="207" text-anchor="middle" class="d-sub">bill / travel / follow-up</text>
+
+          <rect x="404" y="96" width="130" height="96" rx="5" class="d-box"/>
+          <text x="469" y="130" text-anchor="middle" class="d-label-sm">Candidates</text>
+          <text x="469" y="149" text-anchor="middle" class="d-sub">type, evidence,</text>
+          <text x="469" y="163" text-anchor="middle" class="d-sub">action, deadline</text>
+
+          <rect x="578" y="80" width="150" height="128" rx="5" class="d-gate"/>
+          <text x="653" y="120" text-anchor="middle" class="d-gate-text">Decision</text>
+          <text x="653" y="137" text-anchor="middle" class="d-gate-text">policy</text>
+          <text x="653" y="158" text-anchor="middle" class="d-sub">value vs. noise</text>
+          <text x="653" y="172" text-anchor="middle" class="d-sub">dedup</text>
+          <text x="653" y="186" text-anchor="middle" class="d-sub">autonomy check</text>
+
+          <rect x="772" y="40" width="96" height="208" rx="5" class="d-box"/>
+          <text x="820" y="60" text-anchor="middle" class="d-label-sm">Outputs</text>
+          <rect x="784" y="72" width="72" height="36" rx="3" class="d-box-2"/>
+          <text x="820" y="94" text-anchor="middle" class="d-sub">nudge</text>
+          <rect x="784" y="116" width="72" height="36" rx="3" class="d-box-2"/>
+          <text x="820" y="132" text-anchor="middle" class="d-sub">act +</text>
+          <text x="820" y="144" text-anchor="middle" class="d-sub">confirm</text>
+          <rect x="784" y="160" width="72" height="36" rx="3" class="d-box-2"/>
+          <text x="820" y="182" text-anchor="middle" class="d-sub">silent prep</text>
+          <rect x="784" y="204" width="72" height="36" rx="3" class="d-box-2"/>
+          <text x="820" y="226" text-anchor="middle" class="d-sub">digest</text>
+
+          <path class="d-flow" d="M148 144 L190 144" marker-end="url(#ar2)"/>
+          <text x="150" y="136" class="d-cap">fire</text>
+          <path class="d-flow" d="M360 148 L402 144" marker-end="url(#ar2)"/>
+          <text x="362" y="138" class="d-cap">signal</text>
+          <path class="d-flow" d="M534 144 L576 144" marker-end="url(#ar2)"/>
+          <text x="536" y="136" class="d-cap">assemble</text>
+          <path class="d-flow" d="M728 144 L770 144" marker-end="url(#ar2)"/>
+          <text x="732" y="136" class="d-cap">route</text>
+        </svg>
+      </div>
+      <figcaption>
+        The claim: the value is not in detecting things &mdash; it is in the <strong>decision
+        policy</strong>. Everything upstream is cheap pattern-matching; the product risk is entirely
+        in "is this worth a buzz right now?"
+      </figcaption>
+    </figure>
+
+    <ul class="caps">
+      <li><span class="dot"></span><div><span class="c-name">Catches a dropped ball.</span> <span class="c-eg">"You told the landlord you'd send the signed lease by today."</span></div></li>
+      <li><span class="dot"></span><div><span class="c-name">Meeting prep.</span> <span class="c-eg">30 minutes before a call: the attendee's last email, the shared doc, the three open questions.</span></div></li>
+      <li><span class="dot"></span><div><span class="c-name">Vague plan &rarr; booking.</span> <span class="c-eg">Sees "dinner Thursday?" in a thread, checks your calendar, books a table on your yes.</span></div></li>
+      <li><span class="dot"></span><div><span class="c-name">Chases replies for you.</span> <span class="c-eg">Someone owes you an answer &mdash; it drafts the nudge, you confirm, it sends.</span></div></li>
+      <li><span class="dot"></span><div><span class="c-name">Travel.</span> <span class="c-eg">Flight confirmation lands &rarr; blocks travel time, watches for delays, checks you in.</span></div></li>
+      <li><span class="dot"></span><div><span class="c-name">Lapsed follow-ups.</span> <span class="c-eg">"You meant to circle back with the investor you met in June."</span></div></li>
+    </ul>
+  </section>
+
+  <section id="demo">
+    <p class="eyebrow">The video</p>
+    <h2>Demo script</h2>
+    <p class="section-intro">
+      Four beats, ~60 seconds, each a clean before / after. Pre-load a synthetic-but-realistic inbox
+      and calendar so the flows are crisp and repeatable across takes.
+    </p>
+
+    <ol class="storyboard">
+      <li>
+        <div class="shot-head"><span class="shot-time">0:00 &ndash; 0:08</span><span class="shot-title">Onboard</span></div>
+        <dl>
+          <dt>Screen</dt><dd class="screen">Connect screen. Gmail and Calendar toggles flip on. "Reading the last 90 days&hellip;" progress fills.</dd>
+        </dl>
+      </li>
+      <li>
+        <div class="shot-head"><span class="shot-time">0:08 &ndash; 0:24</span><span class="shot-title">Reactive</span></div>
+        <dl>
+          <dt>User</dt><dd class="said">"when am I free with Priya next week, and what was her last email about?"</dd>
+          <dt>Assistant</dt><dd class="said">"Tue 2&ndash;4 or Thu after 3. Her last email (Fri): she needs the revised SOW before your call."</dd>
+          <dt>Screen</dt><dd class="screen">SMS thread. No app UI.</dd>
+        </dl>
+      </li>
+      <li>
+        <div class="shot-head"><span class="shot-time">0:24 &ndash; 0:46</span><span class="shot-title">Action &mdash; computer use</span></div>
+        <dl>
+          <dt>User</dt><dd class="said">"book us dinner Thursday 7pm near her office"</dd>
+          <dt>Screen</dt><dd class="screen">Cut to the agent's browser: opens Resy, searches the area, picks a spot, fills the reservation.</dd>
+          <dt>Assistant</dt><dd class="said">"Booked &mdash; Tratto, Thu 7:00, table for 2. Added to your calendar, invite sent to Priya."</dd>
+        </dl>
+      </li>
+      <li>
+        <div class="shot-head"><span class="shot-time">0:46 &ndash; 1:02</span><span class="shot-title">Proactive</span></div>
+        <dl>
+          <dt>Screen</dt><dd class="screen">Phone at rest. A notification slides in &mdash; unprompted.</dd>
+          <dt>Assistant</dt><dd class="said">"You told Sam you'd send the deck by Friday &mdash; that's tomorrow. Draft's ready. Send it?"</dd>
+          <dt>User</dt><dd class="said">"yes"</dd>
+          <dt>Assistant</dt><dd class="said">"Sent."</dd>
+        </dl>
+      </li>
+    </ol>
+  </section>
+
+  <section id="status">
+    <p class="eyebrow">Where it stands</p>
+    <h2>Build status</h2>
+    <div class="status">
+      <p>
+        <b>Phase 0 skeleton is running.</b> FastAPI service, Postgres, inbound Twilio SMS, Google
+        OAuth, and an agent loop with three tools &mdash; <span class="mono">search_email</span>,
+        <span class="mono">get_calendar</span>, <span class="mono">draft_email</span>. Claude is the
+        brain, behind a model-agnostic interface. Tests green.
+      </p>
+      <p>
+        <b>Next for the demo:</b> the browser computer-use action tool (beat 3) and a synthetic
+        context loader, then the proactivity detectors and decision policy (beat 4).
+      </p>
+    </div>
+  </section>
+
+  <footer>
+    Draft &mdash; model names and costs are current best estimates for scoping a pitch, not
+    commitments. Open-model landscape as of early 2026; re-check before quoting. Not affiliated
+    with Instinct.
+  </footer>
+
+</div>

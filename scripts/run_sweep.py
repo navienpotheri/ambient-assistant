@@ -1,0 +1,51 @@
+"""Run one proactivity sweep for the owner user.
+
+    python -m scripts.run_sweep [--dry-run] [--at 2026-09-17T08:30]
+
+Wire it to cron (e.g. every 15 min) for the real thing.
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+
+from app import models  # noqa: F401
+from app.db import Base, SessionLocal, engine
+from app.proactivity import run_sweep
+from app.users import get_or_create_owner
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true", help="detect and decide, but don't send")
+    ap.add_argument("--at", help="ISO timestamp to treat as 'now' (for testing meeting prep)")
+    args = ap.parse_args()
+
+    now = None
+    if args.at:
+        now = datetime.fromisoformat(args.at)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+
+    Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        user = get_or_create_owner(db)
+        result = run_sweep(db, user.id, now=now, send=not args.dry_run)
+        if result.skipped:
+            print(f"skipped: {result.skipped}")
+            return
+        print(f"{len(result.candidates)} candidate(s) at {result.now:%Y-%m-%d %H:%M %Z}\n")
+        print(f"NUDGES ({len(result.nudges)}){' [dry run]' if args.dry_run else ''}:")
+        for m in result.nudges:
+            print(f"  - {m}")
+        print(f"\nHELD FOR DIGEST ({len(result.digest_items)}):")
+        for m in result.digest_items:
+            print(f"  - {m}")
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    main()

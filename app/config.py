@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+GOOGLE_SCOPES = [
+    "openid",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.compose",
+    "https://www.googleapis.com/auth/calendar.readonly",
+]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    app_env: str = "dev"
+    public_base_url: str = "http://localhost:8000"
+    database_url: str = "postgresql+psycopg://assistant:assistant@localhost:5432/assistant"
+
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-sonnet-5"
+
+    # "google" reads real Gmail/Calendar; "synthetic" reads the seeded demo dataset.
+    context_source: str = "google"
+
+    # Computer-use action agent.
+    web_action_headless: bool = True
+    web_action_max_steps: int = 18
+
+    # Proactivity engine.
+    proactivity_max_per_day: int = 3
+    proactivity_dedup_days: int = 7
+    proactivity_nudge_threshold: float = 0.75
+    proactivity_digest_floor: float = 0.40
+    proactivity_prep_window_hours: int = 3
+
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_from_number: str = ""
+    validate_twilio_signature: bool = True
+
+    owner_phone: str = ""
+    owner_email: str = ""
+
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = "http://localhost:8000/oauth/google/callback"
+
+    @property
+    def google_scopes(self) -> list[str]:
+        return list(GOOGLE_SCOPES)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()

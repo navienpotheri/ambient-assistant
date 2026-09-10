@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+
+import anthropic
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.agent.prompts import SYSTEM_PROMPT
+from app.agent.tools import TOOLS_SPEC, ToolContext, run_tool
+from app.config import settings
+from app.models import Message, User
+
+log = logging.getLogger(__name__)
+
+MAX_TURNS = 6
+HISTORY_LIMIT = 10
+MAX_TOKENS = 1024
+
+
+def _client() -> anthropic.Anthropic:
+    return anthropic.Anthropic(api_key=settings.anthropic_api_key)
+
+
+def _load_history(db: Session, user_id: int) -> list[dict]:
+    rows = list(
+        db.scalars(
+            select(Message)
+            .where(Message.user_id == user_id)
+            .order_by(Message.id.desc())
+            .limit(HISTORY_LIMIT)
+        ).all()
+    )
+    rows.reverse()
+    return [{"role": r.role, "content": r.text} for r in rows]
+
+
+def _owner_name(db: Session, user_id: int) -> str:
+    user = db.get(User, user_id)
+    if user and user.email:
+        return user.email.split("@")[0]
+    return "the user"
+
+
+def handle_message(
+    db: Session,
+    *,
+    user_id: int,
+    text: str,
+    client: anthropic.Anthropic | None = None,
+) -> str:
+    """Run one inbound SMS through the agent loop and return the reply text."""
+    client = client or _client()
+    now = datetime.now(timezone.utc)
+    system = SYSTEM_PROMPT.format(
+        owner_name=_owner_name(db, user_id),
+        today=now.strftime("%A %d %B %Y"),
+        tz="UTC",
+    )
+
+    messages = _load_history(db, user_id)
+    messages.append({"role": "user", "content": text})
+    ctx = ToolContext(db=db, user_id=user_id)
+
+    final_text = ""
+    for _ in range(MAX_TURNS):
+        resp = client.messages.create(
+            model=settings.anthropic_model,
+            max_tokens=MAX_TOKENS,
+            system=system,
+            tools=TOOLS_SPEC,
+            messages=messages,
+        )
+        messages.append({"role": "assistant", "content": resp.content})
+
+        if resp.stop_reason != "tool_use":
+            final_text = "".join(
+                b.text for b in resp.content if getattr(b, "type", None) == "text"
+            ).strip()
+            break
+
+        tool_results = []
+        for block in resp.content:
+            if getattr(block, "type", None) != "tool_use":
+                continue
+            try:
+                out = run_tool(block.name, dict(block.input), ctx)
+            except Exception:  # noqa: BLE001 - surface as a tool error, keep the loop alive
+                log.exception("tool %s failed", block.name)
+                out = (
+                    f"The {block.name} tool hit an error. Tell the user you could not "
+                    "complete that part."
+                )
+            tool_results.append(
+                {"type": "tool_result", "tool_use_id": block.id, "content": out}
+            )
+        messages.append({"role": "user", "content": tool_results})
+    else:
+        final_text = "I got stuck working on that - try rephrasing?"
+
+    final_text = final_text or "Done."
+
+    db.add(Message(user_id=user_id, role="user", text=text))
+    db.add(Message(user_id=user_id, role="assistant", text=final_text))
+    db.commit()
+    return final_text

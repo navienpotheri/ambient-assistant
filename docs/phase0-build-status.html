@@ -1,0 +1,370 @@
+<title>Phase 0 Build Status</title>
+<meta name="description" content="What's built for the ambient assistant so far: components, tests, and demo-beat readiness.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Newsreader:ital,wght@0,400;0,500;1,400&display=swap">
+
+<style>
+  :root {
+    --bg: #ECEFF0;
+    --surface: #F7F9F9;
+    --surface-2: #E2E7E8;
+    --surface-3: #D5DCDD;
+    --text: #171E22;
+    --text-muted: #55636A;
+    --line: #C4CED0;
+    --line-soft: #D6DDDE;
+    --link: #275061;
+    --accent: #A96C2C;
+    --accent-soft: #ECDFCD;
+    --done: #3B7A4E;
+    --done-soft: #DCEBDF;
+    --partial: #B08829;
+    --partial-soft: #EFE6CE;
+    --todo: #7A8890;
+    --todo-soft: #E4E9EA;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #10151A;
+      --surface: #192025;
+      --surface-2: #232C31;
+      --surface-3: #2C363C;
+      --text: #E5EBEC;
+      --text-muted: #97A5AB;
+      --line: #313D42;
+      --line-soft: #263035;
+      --link: #9BC2D5;
+      --accent: #CE9457;
+      --accent-soft: #382B1C;
+      --done: #6FB283;
+      --done-soft: #1E2E24;
+      --partial: #D3A94E;
+      --partial-soft: #33291360;
+      --todo: #8A979D;
+      --todo-soft: #232B2F;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #10151A;
+    --surface: #192025;
+    --surface-2: #232C31;
+    --surface-3: #2C363C;
+    --text: #E5EBEC;
+    --text-muted: #97A5AB;
+    --line: #313D42;
+    --line-soft: #263035;
+    --link: #9BC2D5;
+    --accent: #CE9457;
+    --accent-soft: #382B1C;
+    --done: #6FB283;
+    --done-soft: #1E2E24;
+    --partial: #D3A94E;
+    --partial-soft: #332913;
+    --todo: #8A979D;
+    --todo-soft: #232B2F;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: "Newsreader", Georgia, serif; font-size: 1.0625rem; line-height: 1.62;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 44rem; margin: 0 auto; padding: clamp(2rem, 5vw, 4rem) clamp(1.15rem, 4vw, 2rem) 4rem; }
+
+  h1, h2, h3 { font-family: "Archivo", "Helvetica Neue", Arial, sans-serif; color: var(--text);
+    text-wrap: balance; line-height: 1.16; margin: 0; }
+  h1 { font-weight: 700; font-size: clamp(2rem, 5vw, 2.8rem); letter-spacing: -0.022em; }
+  h2 { font-weight: 600; font-size: clamp(1.35rem, 3.3vw, 1.62rem); letter-spacing: -0.012em; }
+  p { margin: 0; }
+  strong { font-weight: 500; }
+  a { color: var(--link); }
+
+  .eyebrow { font-family: "IBM Plex Mono", monospace; font-size: 0.72rem; font-weight: 500;
+    letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); margin: 0 0 0.7rem; }
+  .mono { font-family: "IBM Plex Mono", monospace; }
+
+  header { border-bottom: 1px solid var(--line); padding-bottom: 1.8rem; margin-bottom: 2.4rem; }
+  header .kicker { font-family: "IBM Plex Mono", monospace; font-size: 0.74rem; letter-spacing: 0.13em;
+    text-transform: uppercase; color: var(--text-muted); margin: 0 0 1rem; }
+  header .lede { margin-top: 1rem; font-size: 1.16rem; line-height: 1.5; max-width: 34rem; }
+
+  .stats { margin-top: 1.5rem; display: flex; flex-wrap: wrap; gap: 0.6rem; }
+  .stat { border: 1px solid var(--line); border-radius: 5px; padding: 0.5rem 0.8rem;
+    font-family: "IBM Plex Mono", monospace; font-size: 0.8rem; color: var(--text-muted); }
+  .stat b { color: var(--text); font-weight: 600; font-family: "Archivo", sans-serif; }
+
+  section { margin-top: 3rem; }
+  .section-intro { max-width: 39rem; color: var(--text-muted); margin-top: 0.85rem; }
+
+  /* diagram */
+  figure { margin: 1.6rem 0 0; }
+  .figure-wide { width: min(54rem, calc(100vw - 2.3rem));
+    margin-left: calc(min(54rem, calc(100vw - 2.3rem)) / -2 + 50%); }
+  .diagram-frame { border: 1px solid var(--line); border-radius: 5px; background: var(--surface);
+    padding: 1.1rem; overflow-x: auto; }
+  .diagram-frame svg { display: block; width: 100%; min-width: 640px; height: auto; }
+  figcaption { margin-top: 0.7rem; font-size: 0.9rem; color: var(--text-muted); max-width: 44rem; }
+
+  .d-label { fill: var(--text); font-family: "Archivo", sans-serif; font-weight: 600; font-size: 12.5px; }
+  .d-sub { fill: var(--text-muted); font-family: "IBM Plex Mono", monospace; font-size: 9px; }
+  .d-flow { stroke: var(--text-muted); stroke-width: 1.4; fill: none; }
+  .d-head { fill: var(--text-muted); }
+  .s-done { fill: var(--done-soft); stroke: var(--done); stroke-width: 1.4; }
+  .s-partial { fill: var(--partial-soft); stroke: var(--partial); stroke-width: 1.4; }
+  .s-todo { fill: var(--todo-soft); stroke: var(--todo); stroke-width: 1.2; stroke-dasharray: 4 3; }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 1rem 1.4rem; margin-top: 0.9rem;
+    font-size: 0.85rem; color: var(--text-muted); }
+  .legend span { display: flex; align-items: center; gap: 0.4rem; }
+  .chip { width: 11px; height: 11px; border-radius: 3px; border: 1.4px solid; }
+  .chip.done { background: var(--done-soft); border-color: var(--done); }
+  .chip.partial { background: var(--partial-soft); border-color: var(--partial); }
+  .chip.todo { background: var(--todo-soft); border-color: var(--todo); border-style: dashed; }
+
+  /* status list */
+  .items { list-style: none; margin: 1.3rem 0 0; padding: 0; display: grid; gap: 1px;
+    background: var(--line-soft); border: 1px solid var(--line-soft); border-radius: 5px; overflow: hidden; }
+  .items li { background: var(--surface); padding: 0.85rem 1rem; display: grid;
+    grid-template-columns: auto 1fr auto; gap: 0.2rem 0.8rem; align-items: baseline; }
+  .items .name { font-family: "Archivo", sans-serif; font-weight: 600; font-size: 0.95rem; }
+  .items .desc { grid-column: 2 / 4; color: var(--text-muted); font-size: 0.93rem; margin-top: 0.15rem; }
+  .items .dot { width: 8px; height: 8px; border-radius: 50%; align-self: center; }
+  .dot.done { background: var(--done); }
+  .dot.partial { background: var(--partial); }
+  .dot.todo { background: var(--todo); }
+  .items .tag { font-family: "IBM Plex Mono", monospace; font-size: 0.7rem; letter-spacing: 0.04em;
+    text-transform: uppercase; }
+  .tag.done { color: var(--done); }
+  .tag.partial { color: var(--partial); }
+  .tag.todo { color: var(--todo); }
+
+  .group-h { font-family: "IBM Plex Mono", monospace; font-size: 0.72rem; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--text-muted); margin: 1.7rem 0 0.5rem; }
+  .group-h:first-of-type { margin-top: 1.3rem; }
+
+  /* demo beats */
+  .beats { list-style: none; margin: 1.4rem 0 0; padding: 0; display: grid; gap: 1rem; }
+  .beat { border: 1px solid var(--line); border-radius: 6px; padding: 0.95rem 1.1rem;
+    border-left: 3px solid var(--done); }
+  .beat.partial { border-left-color: var(--partial); }
+  .beat .bh { display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap; }
+  .beat .bn { font-family: "IBM Plex Mono", monospace; font-size: 0.78rem; color: var(--text-muted); }
+  .beat .bt { font-family: "Archivo", sans-serif; font-weight: 600; }
+  .beat .bs { margin-left: auto; font-family: "IBM Plex Mono", monospace; font-size: 0.7rem;
+    text-transform: uppercase; letter-spacing: 0.05em; }
+  .beat.ready .bs { color: var(--done); }
+  .beat.partial .bs { color: var(--partial); }
+  .beat .bd { margin-top: 0.4rem; font-size: 0.93rem; color: var(--text-muted); }
+
+  .next { list-style: none; margin: 1.3rem 0 0; padding: 0; display: grid; gap: 0.7rem; }
+  .next li { display: grid; grid-template-columns: auto 1fr; gap: 0.7rem; align-items: baseline;
+    font-size: 0.97rem; }
+  .next .m { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); transform: translateY(-2px); }
+
+  footer { margin-top: 3.5rem; padding-top: 1.3rem; border-top: 1px solid var(--line);
+    font-family: "IBM Plex Mono", monospace; font-size: 0.76rem; color: var(--text-muted); line-height: 1.7; }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+  @media (max-width: 32rem) {
+    .items li { grid-template-columns: auto 1fr; }
+    .items .tag { display: none; }
+  }
+</style>
+
+<div class="wrap">
+
+  <header>
+    <p class="kicker">Ambient Assistant &middot; build log</p>
+    <h1>Phase 0 Build Status</h1>
+    <p class="lede">
+      Where the code is as of today: the reactive loop, the demo path, and the proactivity
+      engine are working; ingestion, memory, and voice are not started.
+    </p>
+    <div class="stats">
+      <span class="stat"><b>3</b> phases of work landed</span>
+      <span class="stat"><b>18</b> tests passing</span>
+      <span class="stat"><b>4</b> agent tools</span>
+      <span class="stat"><b>4</b> proactivity detectors</span>
+    </div>
+  </header>
+
+  <section id="map">
+    <p class="eyebrow">The map</p>
+    <h2>What's wired</h2>
+    <p class="section-intro">
+      The same system diagram from the architecture deck, colored by what actually runs. The
+      demo path (SMS in, reason, act, nudge) is solid end to end; the parts that make it a
+      product at scale &mdash; real ingestion, durable memory &mdash; are still ahead.
+    </p>
+
+    <figure class="figure-wide">
+      <div class="diagram-frame">
+        <svg viewBox="0 0 880 340" role="img" aria-label="Build-status diagram. Built and tested: SMS channel, OAuth connections, the agent loop, the four tools, the synthetic context provider, the computer-use action agent against a mock site, and the proactivity engine. Partial: the Google context provider (not tested live) and memory (raw timeline only, no vector index or entities). Not started: the ingestion pipeline, voice, and the tiered open-model router.">
+          <defs>
+            <marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" class="d-head"/>
+            </marker>
+          </defs>
+
+          <rect x="16" y="120" width="132" height="66" rx="5" class="s-done"/>
+          <text x="82" y="148" text-anchor="middle" class="d-label">Channels</text>
+          <text x="82" y="164" text-anchor="middle" class="d-sub">SMS in/out</text>
+          <text x="82" y="177" text-anchor="middle" class="d-sub">voice: not started</text>
+
+          <rect x="188" y="60" width="150" height="58" rx="5" class="s-todo"/>
+          <text x="263" y="84" text-anchor="middle" class="d-label">Ingestion</text>
+          <text x="263" y="100" text-anchor="middle" class="d-sub">webhooks / backfill</text>
+
+          <rect x="188" y="140" width="150" height="58" rx="5" class="s-partial"/>
+          <text x="263" y="164" text-anchor="middle" class="d-label">Context + memory</text>
+          <text x="263" y="180" text-anchor="middle" class="d-sub">synthetic + Google read</text>
+
+          <rect x="188" y="220" width="150" height="58" rx="5" class="s-todo"/>
+          <text x="263" y="244" text-anchor="middle" class="d-label">Vector / entities</text>
+          <text x="263" y="260" text-anchor="middle" class="d-sub">open-loops store</text>
+
+          <rect x="392" y="118" width="150" height="80" rx="5" class="s-done"/>
+          <text x="467" y="146" text-anchor="middle" class="d-label">Agent loop</text>
+          <text x="467" y="162" text-anchor="middle" class="d-sub">Claude tool-calling</text>
+          <text x="467" y="177" text-anchor="middle" class="d-sub">4 tools</text>
+
+          <rect x="596" y="60" width="150" height="58" rx="5" class="s-done"/>
+          <text x="671" y="84" text-anchor="middle" class="d-label">Computer use</text>
+          <text x="671" y="100" text-anchor="middle" class="d-sub">mock site, tested</text>
+
+          <rect x="596" y="150" width="150" height="58" rx="5" class="s-done"/>
+          <text x="671" y="174" text-anchor="middle" class="d-label">Connections</text>
+          <text x="671" y="190" text-anchor="middle" class="d-sub">Google OAuth</text>
+
+          <rect x="340" y="250" width="210" height="62" rx="5" class="s-done"/>
+          <text x="445" y="276" text-anchor="middle" class="d-label">Proactivity engine</text>
+          <text x="445" y="292" text-anchor="middle" class="d-sub">4 detectors + policy + digest</text>
+
+          <path class="d-flow" d="M148 150 L390 150" marker-start="url(#ah)" marker-end="url(#ah)"/>
+          <path class="d-flow" d="M338 165 L390 160" marker-end="url(#ah)"/>
+          <path class="d-flow" d="M542 150 L594 100" marker-end="url(#ah)"/>
+          <path class="d-flow" d="M542 165 L594 175" marker-end="url(#ah)"/>
+          <path class="d-flow" d="M300 198 L300 220" marker-end="url(#ah)" opacity="0.5"/>
+          <path class="d-flow" d="M263 198 L263 250 L338 281" marker-end="url(#ah)"/>
+          <path class="d-flow" d="M445 250 L455 200" marker-end="url(#ah)"/>
+        </svg>
+      </div>
+      <div class="legend">
+        <span><i class="chip done"></i> built &amp; tested</span>
+        <span><i class="chip partial"></i> partial / demo-only</span>
+        <span><i class="chip todo"></i> not started</span>
+      </div>
+      <figcaption>
+        Read left to right: a text comes in, the agent loop reasons over context, calls a tool
+        (including the browser agent), and replies. The proactivity engine reads the same
+        context on its own clock. Ingestion and the vector/entity memory are the gap between
+        "demo" and "product."
+      </figcaption>
+    </figure>
+  </section>
+
+  <section id="repo">
+    <p class="eyebrow">In the repo</p>
+    <h2>Component by component</h2>
+
+    <p class="group-h">Reactive path</p>
+    <ul class="items">
+      <li><span class="dot done"></span><span class="name">SMS channel</span><span class="tag done">done</span>
+        <span class="desc">Twilio inbound webhook with signature check; reply sent from a background task after the model finishes.</span></li>
+      <li><span class="dot done"></span><span class="name">Agent loop</span><span class="tag done">done</span>
+        <span class="desc">Claude Sonnet 5 tool-calling loop, last-10-turn history, tool-error recovery, turn cap. 3 loop tests.</span></li>
+      <li><span class="dot done"></span><span class="name">Tools</span><span class="tag done">done</span>
+        <span class="desc"><span class="mono">search_email</span>, <span class="mono">get_calendar</span>, <span class="mono">draft_email</span>, <span class="mono">book_reservation</span>.</span></li>
+      <li><span class="dot done"></span><span class="name">Google OAuth</span><span class="tag done">done</span>
+        <span class="desc"><span class="mono">/oauth/google/start</span> + callback, encrypted-at-rest TODO, token refresh handled.</span></li>
+    </ul>
+
+    <p class="group-h">Context &amp; memory</p>
+    <ul class="items">
+      <li><span class="dot done"></span><span class="name">Synthetic provider</span><span class="tag done">done</span>
+        <span class="desc">Seeded inbox + calendar with a realistic scenario; search understands <span class="mono">from:</span> / <span class="mono">newer_than:</span>. 6 tests.</span></li>
+      <li><span class="dot partial"></span><span class="name">Google provider</span><span class="tag partial">partial</span>
+        <span class="desc">Gmail search + draft and Calendar read are written behind the same interface; not yet run against a live account.</span></li>
+      <li><span class="dot todo"></span><span class="name">Ingestion pipeline</span><span class="tag todo">todo</span>
+        <span class="desc">No webhooks, no backfill, no normalization queue. The assistant queries live; nothing is a timeline yet.</span></li>
+      <li><span class="dot todo"></span><span class="name">Vector index &amp; entities</span><span class="tag todo">todo</span>
+        <span class="desc">pgvector is in the compose file but unused. No entity extraction, no persistent open-loops table.</span></li>
+    </ul>
+
+    <p class="group-h">Actions</p>
+    <ul class="items">
+      <li><span class="dot done"></span><span class="name">Computer-use agent</span><span class="tag done">done</span>
+        <span class="desc">Claude drives Playwright over a text a11y snapshot, one action per turn. Books against a self-contained mock site. Real headless-Chromium test.</span></li>
+      <li><span class="dot partial"></span><span class="name">Real booking sites</span><span class="tag partial">partial</span>
+        <span class="desc">Loop is generic but tuned for the mock; live sites need retry/verify hardening and a GUI-grounding model.</span></li>
+    </ul>
+
+    <p class="group-h">Proactivity</p>
+    <ul class="items">
+      <li><span class="dot done"></span><span class="name">Detectors</span><span class="tag done">done</span>
+        <span class="desc"><span class="mono">promise_made</span>, <span class="mono">deadline_from_email</span>, <span class="mono">awaiting_reply</span>, <span class="mono">meeting_prep</span> &mdash; heuristic, deterministic.</span></li>
+      <li><span class="dot done"></span><span class="name">Decision policy</span><span class="tag done">done</span>
+        <span class="desc">Value vs. noise, dedup by subject over 7 days, 3 nudges / 24h then digest, always buzz on a &lt;24h deadline.</span></li>
+      <li><span class="dot done"></span><span class="name">Sweep + digest</span><span class="tag done">done</span>
+        <span class="desc"><span class="mono">run_sweep</span> / <span class="mono">send_digest</span> CLIs for cron. Nudges join the message history so "yes, draft it" flows back through the agent loop. 8 tests.</span></li>
+      <li><span class="dot todo"></span><span class="name">Model-backed detectors</span><span class="tag todo">todo</span>
+        <span class="desc">Heuristics get the demo. A small-model detector pass (Haiku / open) for recall comes with real ingestion.</span></li>
+    </ul>
+
+    <p class="group-h">Platform</p>
+    <ul class="items">
+      <li><span class="dot partial"></span><span class="name">Persistence</span><span class="tag partial">partial</span>
+        <span class="desc">Postgres + SQLAlchemy; tables created on boot. Alembic migrations deferred to Phase 1.</span></li>
+      <li><span class="dot todo"></span><span class="name">Voice</span><span class="tag todo">todo</span>
+        <span class="desc">Twilio Media Streams + realtime STT/TTS. Not started.</span></li>
+      <li><span class="dot todo"></span><span class="name">Tiered open-model router</span><span class="tag todo">todo</span>
+        <span class="desc">Single frontier model today. The cheap-model router is the cost story, not yet built.</span></li>
+    </ul>
+  </section>
+
+  <section id="beats">
+    <p class="eyebrow">Demo readiness</p>
+    <h2>The four beats</h2>
+    <p class="section-intro">
+      Run with <span class="mono">CONTEXT_SOURCE=synthetic</span> and the seeded scenario. All
+      four work today; beats 3&ndash;4 depend on the mock site and heuristic detectors.
+    </p>
+    <ul class="beats">
+      <li class="beat ready">
+        <div class="bh"><span class="bn">Beat 1</span><span class="bt">Onboard</span><span class="bs">ready</span></div>
+        <p class="bd">Connect screen is a design task for the video; the OAuth flow behind it works.</p>
+      </li>
+      <li class="beat ready">
+        <div class="bh"><span class="bn">Beat 2</span><span class="bt">Reactive</span><span class="bs">ready</span></div>
+        <p class="bd">"When am I free with Priya, and what was her last email about?" &mdash; <span class="mono">get_calendar</span> + <span class="mono">search_email</span> over the seeded thread.</p>
+      </li>
+      <li class="beat partial">
+        <div class="bh"><span class="bn">Beat 3</span><span class="bt">Action &mdash; computer use</span><span class="bs">mock</span></div>
+        <p class="bd">"Book us dinner Thursday at 7" &mdash; the browser agent completes the booking on <span class="mono">/mock/resy</span> and adds the calendar event. Real Resy/OpenTable is Phase 4.</p>
+      </li>
+      <li class="beat partial">
+        <div class="bh"><span class="bn">Beat 4</span><span class="bt">Proactive</span><span class="bs">heuristic</span></div>
+        <p class="bd">The sweep already emits it: <em>"You owe Sam Okafor the board deck by tomorrow. Sam just asked for an update. Want me to draft it?"</em> Reply flows through the agent loop.</p>
+      </li>
+    </ul>
+  </section>
+
+  <section id="next">
+    <p class="eyebrow">Next</p>
+    <h2>What unblocks the rest</h2>
+    <ul class="next">
+      <li><span class="m"></span><span>Run beats 2&ndash;3 against a real Anthropic key to confirm the loop end to end before filming.</span></li>
+      <li><span class="m"></span><span>Real ingestion: Gmail push + Calendar watch into an event log &mdash; turns "query" into "timeline" and unblocks memory and model-backed detectors.</span></li>
+      <li><span class="m"></span><span>Entity + open-loops store, so proactivity survives across weeks instead of re-deriving each sweep.</span></li>
+      <li><span class="m"></span><span>Alembic, secret encryption, and a second test user &mdash; the Phase 5 productization track.</span></li>
+    </ul>
+  </section>
+
+  <footer>
+    Generated from the working tree &mdash; 18 tests green. Pairs with Ambient Assistant
+    Architecture and Agentic Assistant Stack. Not affiliated with Instinct.
+  </footer>
+
+</div>
