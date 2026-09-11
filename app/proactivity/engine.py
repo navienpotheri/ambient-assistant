@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.ingest import timeline as tlq
-from app.integrations.twilio_client import send_message
 from app.models import Message, Nudge, User
 from app.proactivity.detectors import ALL_DETECTORS, meeting_prep
 from app.proactivity.policy import PolicyConfig, decide
@@ -34,6 +33,8 @@ def _aware(dt: datetime) -> datetime:
 
 def _deliver(db: Session, owner: User, text: str, now: datetime) -> None:
     """Send a proactive message on the primary channel and log it to history."""
+    from app.messaging import send_on_channel  # local import - avoids a circular import
+
     channel = settings.primary_channel
     if channel == "whatsapp" and owner.last_inbound_at is not None:
         gap = now - _aware(owner.last_inbound_at)
@@ -41,7 +42,7 @@ def _deliver(db: Session, owner: User, text: str, now: datetime) -> None:
             # Business-initiated WhatsApp outside the 24h window needs an approved
             # template. Sandbox is lenient; production must switch to a template send.
             log.warning("proactive WhatsApp send is outside the 24h window (%s)", gap)
-    send_message(owner.phone, text, channel=channel)
+    send_on_channel(owner.phone, text, channel)
     db.add(Message(user_id=owner.id, role="assistant", text=text, channel=channel))
 
 

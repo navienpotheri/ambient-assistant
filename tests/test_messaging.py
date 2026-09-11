@@ -82,3 +82,24 @@ def test_send_message_sms_is_plain(monkeypatch):
     twilio_client.send_message("+15550001234", "hello", channel="sms")
     assert captured["to"] == "+15550001234"
     assert captured["from_"] == "+15550000000"
+
+
+def test_send_on_channel_dispatches_to_meta(monkeypatch):
+    from app import messaging as msg_mod
+    from app.integrations import meta_whatsapp
+
+    captured = {}
+    monkeypatch.setattr(meta_whatsapp, "send_message", lambda to, body: captured.update(to=to, body=body))
+    msg_mod.send_on_channel("+15550001111", "hey", "meta_whatsapp")
+    assert captured == {"to": "+15550001111", "body": "hey"}
+
+
+def test_send_on_channel_dispatches_to_twilio(monkeypatch):
+    from app import messaging as msg_mod
+
+    captured = {}
+    monkeypatch.setattr(
+        msg_mod, "twilio_send_message", lambda to, body, channel: captured.update(to=to, body=body, channel=channel)
+    )
+    msg_mod.send_on_channel("+15550001111", "hey", "sms")
+    assert captured == {"to": "+15550001111", "body": "hey", "channel": "sms"}

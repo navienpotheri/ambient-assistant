@@ -1,4 +1,4 @@
-"""Shared inbound-message handling for the SMS and WhatsApp Twilio webhooks."""
+"""Shared inbound-message handling for the SMS, Twilio-WhatsApp, and Meta-WhatsApp webhooks."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ from fastapi import BackgroundTasks, Request, Response
 from app.agent.loop import handle_message
 from app.config import settings
 from app.db import SessionLocal
-from app.integrations.twilio_client import send_message, valid_signature
+from app.integrations.twilio_client import send_message as twilio_send_message
+from app.integrations.twilio_client import valid_signature
 from app.users import get_or_create_owner
 
 log = logging.getLogger(__name__)
@@ -20,6 +21,16 @@ TWIML_ACK = "<?xml version='1.0' encoding='UTF-8'?><Response></Response>"
 
 def _bare(number: str) -> str:
     return number.replace("whatsapp:", "").strip()
+
+
+def send_on_channel(to: str, body: str, channel: str) -> None:
+    """Dispatch an outbound message to the right integration for `channel`."""
+    if channel == "meta_whatsapp":
+        from app.integrations import meta_whatsapp
+
+        meta_whatsapp.send_message(to, body)
+    else:
+        twilio_send_message(to, body, channel=channel)
 
 
 def process_inbound(from_raw: str, body: str, channel: str) -> None:
@@ -34,11 +45,11 @@ def process_inbound(from_raw: str, body: str, channel: str) -> None:
         owner.last_inbound_at = datetime.now(timezone.utc)
         db.commit()
         reply = handle_message(db, user_id=owner.id, text=body)
-        send_message(from_number, reply, channel=channel)
+        send_on_channel(from_number, reply, channel)
     except Exception:
         log.exception("failed handling %s from %s", channel, from_raw)
-        send_message(
-            from_number, "Something went wrong on my end. Try again shortly.", channel=channel
+        send_on_channel(
+            from_number, "Something went wrong on my end. Try again shortly.", channel
         )
     finally:
         db.close()

@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import asyncio
+
+from app.integrations import meta_whatsapp
+from app.routes import meta_whatsapp as route
+
+
+class FakeRequest:
+    def __init__(self, query: dict | None = None, json_body: dict | None = None):
+        self.query_params = query or {}
+        self._json = json_body or {}
+
+    async def json(self):
+        return self._json
+
+
+def test_verify_webhook_matches_token(monkeypatch):
+    monkeypatch.setattr(meta_whatsapp.settings, "meta_whatsapp_verify_token", "secret123")
+    assert meta_whatsapp.verify_webhook("subscribe", "secret123", "abc") == "abc"
+    assert meta_whatsapp.verify_webhook("subscribe", "wrong", "abc") is None
+    assert meta_whatsapp.verify_webhook("unsubscribe", "secret123", "abc") is None
+
+
+def test_parse_inbound_extracts_text_message():
+    payload = {
+        "entry": [{
+            "changes": [{
+                "value": {
+                    "messages": [{
+                        "from": "919000000000",
+                        "type": "text",
+                        "text": {"body": "what's on my calendar?"},
+                    }]
+                }
+            }]
+        }]
+    }
+    assert meta_whatsapp.parse_inbound(payload) == ("+919000000000", "what's on my calendar?")
+
+
+def test_parse_inbound_ignores_status_callbacks():
+    payload = {"entry": [{"changes": [{"value": {"statuses": [{"status": "delivered"}]}}]}]}
+    assert meta_whatsapp.parse_inbound(payload) is None
+
+
+def test_parse_inbound_ignores_non_text():
+    payload = {
+        "entry": [{"changes": [{"value": {"messages": [{"from": "1", "type": "image"}]}}]}]
+    }
+    assert meta_whatsapp.parse_inbound(payload) is None
+
+
+def test_parse_inbound_malformed_payload_is_none():
+    assert meta_whatsapp.parse_inbound({}) is None
+    assert meta_whatsapp.parse_inbound({"entry": []}) is None
+
+
+def test_send_message_posts_to_graph_api(monkeypatch):
+    captured = {}
+
+    class FakeResp:
+        status_code = 200
+        text = ""
+
+    def fake_post(url, json, headers, timeout):
+        captured.update(url=url, json=json, headers=headers)
+        return FakeResp()
+
+    monkeypatch.setattr(meta_whatsapp.httpx, "post", fake_post)
+    monkeypatch.setattr(meta_whatsapp.settings, "meta_whatsapp_token", "tok")
+    monkeypatch.setattr(meta_whatsapp.settings, "meta_whatsapp_phone_number_id", "12345")
+
+    meta_whatsapp.send_message("+919000000000", "hello there")
+
+    assert captured["url"].endswith("12345/messages")
+    assert captured["json"]["to"] == "919000000000"
+    assert captured["json"]["text"]["body"] == "hello there"
+    assert captured["headers"]["Authorization"] == "Bearer tok"
+
+
+def test_verify_route_echoes_challenge(monkeypatch):
+    monkeypatch.setattr(meta_whatsapp.settings, "meta_whatsapp_verify_token", "tok123")
+    req = FakeRequest(query={"hub.mode": "subscribe", "hub.verify_token": "tok123", "hub.challenge": "xyz"})
+    resp = asyncio.run(route.verify(req))
+    assert resp.status_code == 200
+    assert resp.body == b"xyz"
+
+
+def test_inbound_route_schedules_agent(monkeypatch):
+    from starlette.background import BackgroundTasks
+
+    payload = {
+        "entry": [{"changes": [{"value": {"messages": [
+            {"from": "919000000000", "type": "text", "text": {"body": "hi"}}
+        ]}}]}]
+    }
+    req = FakeRequest(json_body=payload)
+    bg = BackgroundTasks()
+    resp = asyncio.run(route.inbound(req, bg))
+    assert resp.status_code == 200
+    assert len(bg.tasks) == 1
+    assert bg.tasks[0].args == ("+919000000000", "hi", "meta_whatsapp")

@@ -53,7 +53,14 @@ class Settings(BaseSettings):
 
     # WhatsApp (Twilio). Sandbox default number is +14155238886.
     whatsapp_from: str = ""  # e.g. "whatsapp:+14155238886"
-    # Which channel the proactivity engine sends on: "sms" or "whatsapp".
+
+    # WhatsApp (Meta Cloud API) - the free path; no Twilio account needed.
+    meta_whatsapp_token: str = ""  # temporary or system-user access token
+    meta_whatsapp_phone_number_id: str = ""  # from the app's WhatsApp > API Setup page
+    meta_whatsapp_verify_token: str = ""  # a string you invent; must match the webhook config
+    meta_graph_version: str = "v21.0"
+
+    # Which channel the proactivity engine sends on: "sms" | "whatsapp" | "meta_whatsapp".
     primary_channel: str = "sms"
 
     assistant_name: str = "your assistant"
