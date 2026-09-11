@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -17,15 +18,37 @@ from app.users import get_or_create_owner
 router = APIRouter(prefix="/oauth/google")
 log = logging.getLogger(__name__)
 
+# PKCE requires the same code_verifier on both legs of the flow, but /start and
+# /callback each build a fresh Flow object. Stash the verifier here, keyed by the
+# state param, for the ~seconds it takes the user to approve. Good enough for a
+# single-process Phase 0 server; a multi-worker deployment would need this in the DB.
+_PENDING_VERIFIERS: dict[str, tuple[str, float]] = {}
+_VERIFIER_TTL_S = 600
+
+
+def _remember_verifier(state: str, verifier: str) -> None:
+    now = time.time()
+    for k in [k for k, (_, exp) in _PENDING_VERIFIERS.items() if exp < now]:
+        _PENDING_VERIFIERS.pop(k, None)
+    _PENDING_VERIFIERS[state] = (verifier, now + _VERIFIER_TTL_S)
+
+
+def _pop_verifier(state: str | None) -> str | None:
+    if not state:
+        return None
+    entry = _PENDING_VERIFIERS.pop(state, None)
+    return entry[0] if entry else None
+
 
 @router.get("/start")
 def start() -> RedirectResponse:
     if not settings.google_client_id:
         raise HTTPException(500, "GOOGLE_CLIENT_ID is not set")
     flow = build_flow()
-    url, _state = flow.authorization_url(
+    url, state = flow.authorization_url(
         access_type="offline", include_granted_scopes="true", prompt="consent"
     )
+    _remember_verifier(state, flow.code_verifier)
     return RedirectResponse(url)
 
 
@@ -51,6 +74,9 @@ def callback(
         raise HTTPException(400, f"Google returned: {err}")
 
     flow = build_flow()
+    verifier = _pop_verifier(request.query_params.get("state"))
+    if verifier:
+        flow.code_verifier = verifier
     authorization_response = f"{settings.google_redirect_uri}?{request.url.query}"
     flow.fetch_token(authorization_response=authorization_response)
     creds = flow.credentials
