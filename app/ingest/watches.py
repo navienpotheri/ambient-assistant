@@ -29,6 +29,9 @@ def _ms_to_dt(ms) -> datetime:
 def _expiring(dt: datetime | None) -> bool:
     if dt is None:
         return True
+    # SQLite drops tzinfo on round-trip even for DateTime(timezone=True) columns.
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
     remaining = dt - datetime.now(timezone.utc)
     return remaining.total_seconds() < RENEW_WITHIN_HOURS * 3600
 

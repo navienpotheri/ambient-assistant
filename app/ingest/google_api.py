@@ -105,6 +105,7 @@ class GmailApiReader:
             "snippet": msg.get("snippet", ""),
             "date": _ms_to_dt(msg.get("internalDate", "0")),
             "is_from_owner": "SENT" in labels,
+            "labels": labels,
         }
 
     def start_watch(self, topic: str) -> dict:

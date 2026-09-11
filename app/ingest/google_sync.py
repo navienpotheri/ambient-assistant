@@ -18,9 +18,18 @@ from app.models import GoogleSyncState, OAuthAccount
 
 log = logging.getLogger(__name__)
 
+# Gmail's own classifier, already computed - far more reliable than guessing bulk senders
+# ourselves. A real inbox is mostly newsletters/receipts; none of that belongs in a timeline
+# meant to drive "you owe someone a reply" nudges. Owner-sent mail is never labeled this way.
+_BULK_LABELS = {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS", "CATEGORY_UPDATES"}
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _is_bulk(msg: dict) -> bool:
+    return not msg.get("is_from_owner") and _BULK_LABELS.intersection(msg.get("labels", []))
 
 
 def _state(db: Session, account: OAuthAccount) -> GoogleSyncState:
@@ -32,6 +41,8 @@ def _state(db: Session, account: OAuthAccount) -> GoogleSyncState:
 
 
 def _ingest_email(db: Session, user_id: int, msg: dict) -> None:
+    if _is_bulk(msg):
+        return
     tl.upsert_item(
         db,
         user_id,

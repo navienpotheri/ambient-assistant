@@ -112,6 +112,23 @@ def test_gmail_backfill_then_incremental(db, user):
     assert acct.sync_state.gmail_history_id == "140"
 
 
+def test_gmail_backfill_skips_bulk_labeled_mail(db, user):
+    acct = _account(db, user)
+    g = FakeGmail()
+    g.backfill_ids = ["m1", "m2"]
+    newsletter = _msg("m1", "Medium Daily Digest <noreply@medium.com>", "me@example.com",
+                       "Today's stories", "Become a member")
+    newsletter["labels"] = ["INBOX", "CATEGORY_PROMOTIONS"]
+    personal = _msg("m2", "Sam <sam@x.co>", "me@example.com", "Hi", "hello there")
+    personal["labels"] = ["INBOX", "CATEGORY_PERSONAL"]
+    g.msgs = {"m1": newsletter, "m2": personal}
+    cal = FakeCalendar([([], "tok-1")])
+
+    sync_account(db, user.id, acct, gmail=g, calendar=cal)
+    emails = db.query(TimelineItem).filter(TimelineItem.kind == "email").all()
+    assert {e.external_id for e in emails} == {"m2"}
+
+
 def test_calendar_sync_and_cancellation(db, user):
     acct = _account(db, user)
     g = FakeGmail()

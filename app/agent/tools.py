@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.context import ContextNotConnected, EmailHit, get_context_provider
 from app.context.base import CalEvent
+from app.memory.store import list_open_loops
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +60,25 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "request depends on where they are - 'near me', deliveries, nearby options."
         ),
         "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "list_open_loops",
+        "description": (
+            "List persisted commitments and asks the user is tracking - things they owe "
+            "someone, or are waiting to hear back on. Durable across conversations, not "
+            "re-derived from scratch each time. Use for 'what am I on the hook for', "
+            "'what's still open', 'what am I waiting on'."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "type": "string",
+                    "enum": ["open", "resolved", "all"],
+                    "default": "open",
+                }
+            },
+        },
     },
     {
         "name": "draft_email",
@@ -160,6 +180,17 @@ def _location(provider) -> str:
     return f"The user is near {where}{area} (updated {ago}, source: {loc.source})."
 
 
+def _format_open_loops(loops: list) -> str:
+    if not loops:
+        return "No open loops right now."
+    lines = []
+    for ol in loops:
+        who = ol.counterparty or "someone"
+        due = f" (due {ol.deadline.date()})" if ol.deadline else ""
+        lines.append(f"- {who}: {ol.message}{due}")
+    return "\n".join(lines)
+
+
 def _run_web_action(name: str, provider, tool_input: dict[str, Any]) -> str:
     from app.integrations.web_action import WebActionUnavailable, run_web_task
 
@@ -217,6 +248,9 @@ def run_tool(name: str, tool_input: dict[str, Any], ctx: ToolContext) -> str:
             return _format_events(provider.upcoming_events(int(tool_input.get("days_ahead", 7))))
         if name == "where_is_the_user":
             return _location(provider)
+        if name == "list_open_loops":
+            status = tool_input.get("status", "open")
+            return _format_open_loops(list_open_loops(ctx.db, ctx.user_id, status))
         if name == "draft_email":
             return provider.create_draft(
                 tool_input["to"], tool_input["subject"], tool_input["body"]

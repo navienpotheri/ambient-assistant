@@ -149,6 +149,45 @@ class Draft(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class Entity(Base):
+    """A person the user exchanges email with - durable across sweeps, unlike a timeline scan."""
+
+    __tablename__ = "entities"
+    __table_args__ = (UniqueConstraint("user_id", "email", name="uq_entity_email"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    email: Mapped[str] = mapped_column(String(320), index=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    interaction_count: Mapped[int] = mapped_column(default=0)
+    last_topic: Mapped[str] = mapped_column(Text, default="")
+
+
+class OpenLoop(Base):
+    """A persisted commitment or ask, reconciled each sweep from the promise/deadline/reply
+    detectors. Unlike a Nudge (one delivered message), this is the durable current state of
+    the loop - open, resolved once the owner replies, or re-opened if it recurs."""
+
+    __tablename__ = "open_loops"
+    __table_args__ = (UniqueConstraint("user_id", "subject_key", name="uq_open_loop_subject"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(40))  # detector name
+    subject_key: Mapped[str] = mapped_column(String(400), index=True)
+    counterparty: Mapped[str] = mapped_column(String(320), default="")
+    topic: Mapped[str] = mapped_column(Text, default="")
+    message: Mapped[str] = mapped_column(Text, default="")
+    evidence: Mapped[str] = mapped_column(Text, default="")
+    deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="open")  # open | resolved
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class Nudge(Base):
     """A proactive item the engine surfaced: sent as an SMS ('nudge') or held for the digest."""
 

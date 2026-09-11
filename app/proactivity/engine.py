@@ -108,6 +108,15 @@ def run_sweep(
         best.setdefault(c.subject_key, c)
     candidates = list(best.values())
 
+    # Durable ledger, independent of the nudge/digest/suppress policy below - reflects the
+    # detectors' current view of reality regardless of whether anything gets sent this sweep.
+    # Local import: app.memory.store imports app.proactivity.types, which would otherwise
+    # cycle back through this module via app.proactivity's package __init__.
+    from app.memory.store import reconcile_open_loops, upsert_entities
+
+    reconcile_open_loops(db, user_id, candidates, now)
+    upsert_entities(db, user_id, tl, now)
+
     recent = _recent_keys(db, user_id, now, settings.proactivity_dedup_days)
     fresh = [c for c in candidates if c.subject_key not in recent]
     sent24 = _sent_last_24h(db, user_id, now)
@@ -120,6 +129,17 @@ def run_sweep(
     for d in decisions:
         if d.disposition == "suppress":
             continue
+        if d.disposition == "nudge":
+            result.nudges.append(d.candidate.message)
+        else:
+            result.digest_items.append(d.candidate.message)
+
+        if not send:
+            # A dry run previews what WOULD happen; it must not write a Nudge row, since
+            # that would count toward the 24h send-rate cap and pending-digest queue on the
+            # next real sweep even though nothing was actually delivered.
+            continue
+
         nudge = Nudge(
             user_id=user_id,
             kind=d.candidate.kind,
@@ -135,13 +155,10 @@ def run_sweep(
         db.flush()
 
         if d.disposition == "nudge":
-            if send and owner and owner.phone:
+            if owner and owner.phone:
                 _deliver(db, owner, d.candidate.message, now)
             nudge.status = "sent"
             nudge.sent_at = now
-            result.nudges.append(d.candidate.message)
-        else:
-            result.digest_items.append(d.candidate.message)
 
     db.commit()
     log.info(

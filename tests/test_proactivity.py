@@ -133,6 +133,17 @@ def test_sweep_creates_nudge_message_and_is_idempotent(db, synthetic):
     assert r2.nudges == [] and r2.digest_items == []  # deduped by subject_key
 
 
+def test_dry_run_does_not_persist_nudges_or_affect_rate_limit(db, synthetic):
+    r1 = run_sweep(db, synthetic.id, now=NOW, send=False)
+    assert r1.nudges, "dry run should still report what it would have sent"
+    assert db.query(Nudge).count() == 0  # nothing persisted
+    assert db.query(Message).count() == 0  # nothing actually delivered
+
+    # a real sweep right after should behave as if the dry run never happened
+    r2 = run_sweep(db, synthetic.id, now=NOW)
+    assert r2.nudges == r1.nudges
+
+
 def test_digest_bundles_held_items(db, synthetic):
     run_sweep(db, synthetic.id, now=NOW)
     text = build_digest(db, synthetic.id, now=NOW)
