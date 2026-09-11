@@ -36,11 +36,12 @@ def _deliver(db: Session, owner: User, text: str, now: datetime) -> None:
     from app.messaging import send_on_channel  # local import - avoids a circular import
 
     channel = settings.primary_channel
-    if channel == "whatsapp" and owner.last_inbound_at is not None:
+    if channel in ("whatsapp", "meta_whatsapp") and owner.last_inbound_at is not None:
         gap = now - _aware(owner.last_inbound_at)
         if gap > timedelta(hours=24):
-            # Business-initiated WhatsApp outside the 24h window needs an approved
-            # template. Sandbox is lenient; production must switch to a template send.
+            # Business-initiated WhatsApp (Twilio or Meta) outside the 24h window needs
+            # an approved template - both providers enforce this the same way. Test/
+            # sandbox modes are lenient about it; production must switch to a template.
             log.warning("proactive WhatsApp send is outside the 24h window (%s)", gap)
     send_on_channel(owner.phone, text, channel)
     db.add(Message(user_id=owner.id, role="assistant", text=text, channel=channel))
