@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ingest.google_api import CalendarApiReader, GmailApiReader
@@ -20,11 +21,40 @@ def _readers(db: Session, account: OAuthAccount):
     return GmailApiReader(creds), CalendarApiReader(creds)
 
 
+def _resolve_account_email(db: Session, account: OAuthAccount, gmail: GmailApiReader) -> OAuthAccount:
+    """Backfill account_email when the OAuth callback's id_token verification failed.
+
+    If another row for this user already owns the real email (a reconnect that flaked on
+    id_token verification, creating a fresh blank-email row instead of reusing the existing
+    one), that row is the canonical account: fold this row's newer token into it and drop the
+    duplicate. Returns the account to actually sync against.
+    """
+    real_email = gmail.email_address()
+    existing = db.scalar(
+        select(OAuthAccount).where(
+            OAuthAccount.user_id == account.user_id,
+            OAuthAccount.provider == account.provider,
+            OAuthAccount.account_email == real_email,
+        )
+    )
+    if existing is not None and existing.id != account.id:
+        existing.access_token = account.access_token
+        existing.refresh_token = account.refresh_token or existing.refresh_token
+        existing.token_expiry = account.token_expiry
+        existing.scopes = account.scopes
+        db.delete(account)
+        db.commit()
+        return existing
+    account.account_email = real_email
+    db.commit()
+    return account
+
+
 def sync_one_account(db: Session, account: OAuthAccount, *, register_watches: bool = True) -> dict:
     gmail, calendar = _readers(db, account)
     if not account.account_email:
-        account.account_email = gmail.email_address()
-        db.commit()
+        account = _resolve_account_email(db, account, gmail)
+        gmail, calendar = _readers(db, account)
     result = sync_account(db, account.user_id, account, gmail=gmail, calendar=calendar)
     if register_watches:
         ensure_gmail_watch(db, account, gmail)

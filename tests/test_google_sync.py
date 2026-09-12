@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
+
 from app.ingest.google_sync import sync_account
 from app.models import OAuthAccount, TimelineItem
 
@@ -86,6 +88,38 @@ def _account(db, user):
     db.add(acct)
     db.commit()
     return acct
+
+
+def test_ingest_message_skips_a_404_without_raising(db, user):
+    from types import SimpleNamespace
+
+    from googleapiclient.errors import HttpError
+
+    from app.ingest.google_sync import _ingest_message
+
+    class Reader:
+        def get_message(self, mid):
+            raise HttpError(SimpleNamespace(status=404, reason="Not Found"), b"not found")
+
+    ok = _ingest_message(db, user.id, Reader(), "gone", "me@example.com")
+
+    assert ok is False
+    assert db.query(TimelineItem).count() == 0
+
+
+def test_ingest_message_reraises_non_404_errors(db, user):
+    from types import SimpleNamespace
+
+    from googleapiclient.errors import HttpError
+
+    from app.ingest.google_sync import _ingest_message
+
+    class Reader:
+        def get_message(self, mid):
+            raise HttpError(SimpleNamespace(status=500, reason="Server Error"), b"server error")
+
+    with pytest.raises(HttpError):
+        _ingest_message(db, user.id, Reader(), "x", "me@example.com")
 
 
 def test_gmail_backfill_then_incremental(db, user):

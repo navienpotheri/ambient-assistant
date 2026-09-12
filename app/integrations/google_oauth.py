@@ -1,5 +1,14 @@
 from __future__ import annotations
 
+import os
+
+# include_granted_scopes=true (in build_flow's authorization_url call) makes Google echo back
+# previously-granted scopes alongside newly requested ones on the token exchange. oauthlib
+# treats any scope set that doesn't exactly match what was requested as an error unless told
+# otherwise - this is Google's own documented workaround for that false positive, not a
+# relaxation of anything we actually care about enforcing.
+os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
+
 from datetime import timezone
 
 from google.auth.transport.requests import Request

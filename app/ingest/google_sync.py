@@ -10,6 +10,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 
+from googleapiclient.errors import HttpError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -126,6 +127,20 @@ def _ingest_event(db: Session, user_id: int, e: dict) -> None:
     )
 
 
+def _ingest_message(db: Session, user_id: int, reader, mid: str, account_email: str) -> bool:
+    """Fetch and ingest one message. Returns False (and logs) if it 404s - Gmail's history
+    API can list a message that's since been permanently deleted before we fetch its body,
+    and one missing message shouldn't abort the whole sync."""
+    try:
+        _ingest_email(db, user_id, reader.get_message(mid))
+        return True
+    except HttpError as exc:
+        if exc.resp.status == 404:
+            log.warning("gmail message %s for %s no longer exists - skipping", mid, account_email)
+            return False
+        raise
+
+
 def sync_gmail(db: Session, user_id: int, account: OAuthAccount, reader) -> int:
     state = _state(db, account)
     seen = 0
@@ -133,8 +148,8 @@ def sync_gmail(db: Session, user_id: int, account: OAuthAccount, reader) -> int:
     if not state.gmail_history_id:
         after = int((_now() - timedelta(days=settings.gmail_backfill_days)).timestamp())
         for mid in reader.list_message_ids_since(after):
-            _ingest_email(db, user_id, reader.get_message(mid))
-            seen += 1
+            if _ingest_message(db, user_id, reader, mid, account.account_email):
+                seen += 1
         state.gmail_history_id = reader.current_history_id()
     else:
         try:
@@ -145,8 +160,8 @@ def sync_gmail(db: Session, user_id: int, account: OAuthAccount, reader) -> int:
             db.commit()
             return sync_gmail(db, user_id, account, reader)
         for mid in ids:
-            _ingest_email(db, user_id, reader.get_message(mid))
-            seen += 1
+            if _ingest_message(db, user_id, reader, mid, account.account_email):
+                seen += 1
         state.gmail_history_id = latest
 
     state.last_gmail_sync_at = _now()
