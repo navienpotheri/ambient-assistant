@@ -7,6 +7,7 @@ google_api, fakes in tests) so nothing here touches the network directly.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
@@ -23,6 +24,32 @@ log = logging.getLogger(__name__)
 # meant to drive "you owe someone a reply" nudges. Owner-sent mail is never labeled this way.
 _BULK_LABELS = {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS", "CATEGORY_UPDATES"}
 
+# Known order/booking-confirmation senders. Gmail often files these under CATEGORY_UPDATES
+# too (same label as pure newsletters), but they carry real transactional value - so they're
+# pulled out as their own kind="receipt" *before* the bulk check, rather than dropped by it.
+# kind="receipt" (not "email") keeps them out of tlq.emails(), so they never reach the
+# promise/deadline/awaiting-reply detectors, which have no use for "your order is confirmed".
+_COMMERCE_DOMAINS = {
+    "zomato.com": "zomato",
+    "zeptonow.com": "zepto",
+    "blinkit.com": "blinkit",
+    "grofers.com": "blinkit",  # blinkit's former name
+    "uber.com": "uber",
+    "amazon.in": "amazon",
+    "amazon.com": "amazon",
+    "pvrcinemas.com": "pvr",
+}
+
+# These vendors also send marketing/recommendation mail from the same domain as their real
+# order confirmations, so the domain check alone over-matches - "we found something you might
+# like" is not an order. Recognized by subject, not sender, since that's all that distinguishes
+# them.
+_MARKETING_SUBJECT_RE = re.compile(
+    r"\b(you might like|recommended for you|based on your|back in stock|price drop|"
+    r"deal(s)? (for|on) you|top picks|don'?t miss)\b",
+    re.I,
+)
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -30,6 +57,18 @@ def _now() -> datetime:
 
 def _is_bulk(msg: dict) -> bool:
     return not msg.get("is_from_owner") and _BULK_LABELS.intersection(msg.get("labels", []))
+
+
+def _vendor(msg: dict) -> str | None:
+    if msg.get("is_from_owner"):
+        return None
+    if _MARKETING_SUBJECT_RE.search(msg.get("subject") or ""):
+        return None
+    sender = (msg.get("from") or "").lower()
+    for domain, vendor in _COMMERCE_DOMAINS.items():
+        if domain in sender:
+            return vendor
+    return None
 
 
 def _state(db: Session, account: OAuthAccount) -> GoogleSyncState:
@@ -41,21 +80,22 @@ def _state(db: Session, account: OAuthAccount) -> GoogleSyncState:
 
 
 def _ingest_email(db: Session, user_id: int, msg: dict) -> None:
-    if _is_bulk(msg):
+    vendor = _vendor(msg)
+    if vendor is None and _is_bulk(msg):
         return
     tl.upsert_item(
         db,
         user_id,
         source="gmail",
         external_id=msg["id"],
-        kind="email",
+        kind="receipt" if vendor else "email",
         title=msg["subject"],
         body=msg["snippet"],
         from_addr=msg["from"],
         to_addr=msg["to"],
         is_from_owner=bool(msg["is_from_owner"]),
         occurred_at=tl.aware(msg["date"]),
-        data={"thread_id": msg.get("thread_id", "")},
+        data={"thread_id": msg.get("thread_id", ""), **({"vendor": vendor} if vendor else {})},
     )
 
 

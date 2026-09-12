@@ -8,6 +8,7 @@ from app.context.base import (
     ContextProvider,
     EmailHit,
     LocationView,
+    OrderHit,
 )
 from app.context.provider import TimelineProvider
 
@@ -17,6 +18,7 @@ __all__ = [
     "ContextProvider",
     "EmailHit",
     "LocationView",
+    "OrderHit",
     "TimelineProvider",
     "get_context_provider",
 ]

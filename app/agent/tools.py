@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.context import ContextNotConnected, EmailHit, get_context_provider
-from app.context.base import CalEvent
+from app.context.base import CalEvent, OrderHit
 from app.memory.store import list_open_loops
 
 log = logging.getLogger(__name__)
@@ -21,11 +21,14 @@ class ToolContext:
     user_id: int
 
 
-_WEB_TASKS = {
-    "book_reservation": ("mock/resy", "restaurant table"),
-    "order_food": ("mock/food", "food delivery order"),
-    "book_movie": ("mock/movies", "movie ticket"),
+_CATEGORY_SITES = {
+    "restaurant": "mock/resy",
+    "food_delivery": "mock/food",
+    "movie": "mock/movies",
+    "rideshare": "mock/cab",
 }
+# Categories where a successful booking is worth putting on the calendar too.
+_CALENDAR_CATEGORIES = {"restaurant", "movie"}
 
 TOOLS_SPEC: list[dict[str, Any]] = [
     {
@@ -62,6 +65,20 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "input_schema": {"type": "object", "properties": {}},
     },
     {
+        "name": "list_recent_orders",
+        "description": (
+            "List the user's recent orders/bookings (Zomato, Zepto, Blinkit, Uber, Amazon, "
+            "PVR) parsed from their confirmation emails. Use for 'what did I order', "
+            "'when's my movie', 'has my delivery come'."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "max_results": {"type": "integer", "default": 5, "minimum": 1, "maximum": 20}
+            },
+        },
+    },
+    {
         "name": "list_open_loops",
         "description": (
             "List persisted commitments and asks the user is tracking - things they owe "
@@ -94,55 +111,38 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         },
     },
     {
-        "name": "book_reservation",
+        "name": "web_action",
         "description": (
-            "Book a restaurant table. Drives a real browser; can take up to a minute. Use only "
-            "when the user clearly wants a reservation made."
+            "Complete a real task on a website by driving a browser: book a restaurant table, "
+            "order food delivery, book movie tickets, or request a ride. Can take up to a "
+            "minute. Use only when the user clearly asks for one of these actions, and pick "
+            "the first reasonable option unless they said otherwise. Report the outcome, "
+            "including any confirmation code."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "area": {"type": "string"},
-                "date": {"type": "string"},
-                "time": {"type": "string"},
-                "party_size": {"type": "integer", "minimum": 1, "maximum": 20},
-                "name": {"type": "string"},
+                "category": {
+                    "type": "string",
+                    "enum": ["restaurant", "food_delivery", "movie", "rideshare"],
+                    "description": "Which kind of site to use.",
+                },
+                "task": {
+                    "type": "string",
+                    "description": (
+                        "Plain-language instructions with every detail the site will need: "
+                        "date, time, party size or seat count, pickup/dropoff or delivery "
+                        "address, what to order, and the name to put on the booking."
+                    ),
+                },
+                "title": {
+                    "type": "string",
+                    "description": "Short label for what's being booked (restaurant or movie "
+                    "name) - used for the calendar if it needs to go on one.",
+                },
+                "location": {"type": "string", "description": "Area or address, if relevant."},
             },
-            "required": ["area", "date", "time", "party_size"],
-        },
-    },
-    {
-        "name": "order_food",
-        "description": (
-            "Place a food-delivery order. Drives a real browser. Use only when the user "
-            "clearly asks to order food."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "address": {"type": "string", "description": "Delivery address."},
-                "craving": {"type": "string", "description": "What they want, e.g. 'thai green curry'."},
-                "name": {"type": "string"},
-            },
-            "required": ["address", "craving"],
-        },
-    },
-    {
-        "name": "book_movie",
-        "description": (
-            "Book movie tickets. Drives a real browser. Use only when the user clearly asks."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "area": {"type": "string", "description": "Where to look for a cinema."},
-                "title": {"type": "string", "description": "Film, or 'anything good'."},
-                "date": {"type": "string"},
-                "time": {"type": "string"},
-                "seats": {"type": "integer", "minimum": 1, "maximum": 10},
-                "name": {"type": "string"},
-            },
-            "required": ["area", "title", "date", "seats"],
+            "required": ["category", "task"],
         },
     },
 ]
@@ -180,6 +180,12 @@ def _location(provider) -> str:
     return f"The user is near {where}{area} (updated {ago}, source: {loc.source})."
 
 
+def _format_orders(hits: list[OrderHit]) -> str:
+    if not hits:
+        return "No recent orders found."
+    return "\n".join(f"[{h.vendor}] {h.date}: {h.subject}" for h in hits)
+
+
 def _format_open_loops(loops: list) -> str:
     if not loops:
         return "No open loops right now."
@@ -191,47 +197,28 @@ def _format_open_loops(loops: list) -> str:
     return "\n".join(lines)
 
 
-def _run_web_action(name: str, provider, tool_input: dict[str, Any]) -> str:
+def _run_web_action(provider, tool_input: dict[str, Any]) -> str:
     from app.integrations.web_action import WebActionUnavailable, run_web_task
 
-    path, label = _WEB_TASKS[name]
-    start_url = f"{settings.public_base_url}/{path}"
-
-    if name == "book_reservation":
-        task = (
-            f"Book a {label} for {int(tool_input['party_size'])} near {tool_input['area']} on "
-            f"{tool_input['date']} at {tool_input['time']}, under the name "
-            f"{tool_input.get('name') or 'the user'!r}. Pick the first reasonable option."
-        )
-    elif name == "order_food":
-        task = (
-            f"Place a {label}: {tool_input['craving']}, delivered to {tool_input['address']}, "
-            f"under the name {tool_input.get('name') or 'the user'!r}. Pick the first reasonable "
-            "restaurant and a standard portion."
-        )
-    else:  # book_movie
-        task = (
-            f"Book {int(tool_input['seats'])} {label}(s) for {tool_input['title']} near "
-            f"{tool_input['area']} on {tool_input['date']}"
-            + (f" at {tool_input['time']}" if tool_input.get("time") else "")
-            + f", under the name {tool_input.get('name') or 'the user'!r}. Pick the first good showing."
-        )
+    category = tool_input.get("category", "")
+    path = _CATEGORY_SITES.get(category)
+    if path is None:
+        return f"Unknown category {category!r}. Use one of {sorted(_CATEGORY_SITES)}."
 
     try:
-        outcome = run_web_task(task, start_url)
+        outcome = run_web_task(tool_input["task"], f"{settings.public_base_url}/{path}")
     except WebActionUnavailable as exc:
         return f"Can't do that right now: {exc}"
 
     lower = outcome.lower()
-    booked = any(t in lower for t in ("confirm", "code", "res-", "order", "ticket"))
-    if booked and name in ("book_reservation", "book_movie"):
+    booked = any(t in lower for t in ("confirm", "code", "res-", "order", "ticket", "ride"))
+    if booked and category in _CALENDAR_CATEGORIES:
         start = datetime.now(timezone.utc).replace(hour=19, minute=0, second=0, microsecond=0)
-        title = "Dinner" if name == "book_reservation" else f"Movie: {tool_input.get('title', '')}"
         cal = provider.add_event(
-            title=title.strip(),
+            title=tool_input.get("title") or category.title(),
             start_iso=start.isoformat(),
             end_iso=(start + timedelta(hours=2)).isoformat(),
-            location=tool_input.get("area"),
+            location=tool_input.get("location"),
         )
         return f"{outcome}\n{cal}"
     return outcome
@@ -248,6 +235,8 @@ def run_tool(name: str, tool_input: dict[str, Any], ctx: ToolContext) -> str:
             return _format_events(provider.upcoming_events(int(tool_input.get("days_ahead", 7))))
         if name == "where_is_the_user":
             return _location(provider)
+        if name == "list_recent_orders":
+            return _format_orders(provider.recent_orders(int(tool_input.get("max_results", 5))))
         if name == "list_open_loops":
             status = tool_input.get("status", "open")
             return _format_open_loops(list_open_loops(ctx.db, ctx.user_id, status))
@@ -255,8 +244,8 @@ def run_tool(name: str, tool_input: dict[str, Any], ctx: ToolContext) -> str:
             return provider.create_draft(
                 tool_input["to"], tool_input["subject"], tool_input["body"]
             )
-        if name in _WEB_TASKS:
-            return _run_web_action(name, provider, tool_input)
+        if name == "web_action":
+            return _run_web_action(provider, tool_input)
     except ContextNotConnected as exc:
         return exc.hint
     return f"Unknown tool: {name}"

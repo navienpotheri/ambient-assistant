@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.context.base import CalEvent, EmailHit, LocationView
+from app.context.base import CalEvent, EmailHit, LocationView, OrderHit
 from app.context.ranking import rank_emails
 from app.ingest import timeline as tl
 from app.integrations.google_oauth import GoogleNotConnected, primary_credentials
@@ -62,6 +62,18 @@ class TimelineProvider:
                     )
                 )
         return out
+
+    def recent_orders(self, max_results: int) -> list[OrderHit]:
+        items = tl.receipts(self.db, self.user_id, limit=max(1, min(max_results, 20)))
+        return [
+            OrderHit(
+                vendor=(it.data or {}).get("vendor", "unknown"),
+                date=_fmt(it.occurred_at),
+                subject=it.title or "(no subject)",
+                snippet=(it.body or "").strip()[:200],
+            )
+            for it in items
+        ]
 
     def latest_location(self) -> LocationView | None:
         ping = self.db.scalar(

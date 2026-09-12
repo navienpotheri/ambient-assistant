@@ -49,6 +49,23 @@ def test_add_event_lands_on_timeline(db, provider, user):
     assert after == before + 1
 
 
+def test_recent_orders(db, provider, user):
+    assert provider.recent_orders(5) == []
+    db.add(
+        TimelineItem(
+            user_id=user.id, source="gmail", external_id="r1", kind="receipt",
+            title="Your order is confirmed", body="Arriving in 30 min",
+            from_addr="Zomato <noreply@zomato.com>", is_from_owner=False,
+            occurred_at=NOW, data={"vendor": "zomato"},
+        )
+    )
+    db.commit()
+    orders = provider.recent_orders(5)
+    assert len(orders) == 1
+    assert orders[0].vendor == "zomato"
+    assert "confirmed" in orders[0].subject.lower()
+
+
 def test_latest_location(db, provider, user):
     assert provider.latest_location() is None
     db.add(

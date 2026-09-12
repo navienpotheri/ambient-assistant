@@ -129,6 +129,44 @@ def test_gmail_backfill_skips_bulk_labeled_mail(db, user):
     assert {e.external_id for e in emails} == {"m2"}
 
 
+def test_gmail_backfill_tags_commerce_receipts_even_if_labeled_bulk(db, user):
+    acct = _account(db, user)
+    g = FakeGmail()
+    g.backfill_ids = ["m1", "m2"]
+    receipt = _msg("m1", "Zomato <noreply@zomato.com>", "me@example.com",
+                    "Your order is confirmed", "Arriving in 30 min")
+    receipt["labels"] = ["INBOX", "CATEGORY_UPDATES"]  # would be filtered as bulk otherwise
+    newsletter = _msg("m2", "Medium <noreply@medium.com>", "me@example.com",
+                       "Today's stories", "Become a member")
+    newsletter["labels"] = ["INBOX", "CATEGORY_PROMOTIONS"]
+    g.msgs = {"m1": receipt, "m2": newsletter}
+    cal = FakeCalendar([([], "tok-1")])
+
+    sync_account(db, user.id, acct, gmail=g, calendar=cal)
+    items = db.query(TimelineItem).all()
+    assert {i.external_id for i in items} == {"m1"}
+    assert items[0].kind == "receipt"
+    assert items[0].data.get("vendor") == "zomato"
+
+
+def test_gmail_backfill_excludes_vendor_marketing_mail_from_receipts(db, user):
+    acct = _account(db, user)
+    g = FakeGmail()
+    g.backfill_ids = ["m1", "m2"]
+    order = _msg("m1", "Amazon <auto-confirm@amazon.in>", "me@example.com",
+                  "Your order has been shipped", "Arriving Tuesday")
+    order["labels"] = ["INBOX"]
+    marketing = _msg("m2", "Amazon <auto-confirm@amazon.in>", "me@example.com",
+                      "We found something you might like", "Check out these picks")
+    marketing["labels"] = ["INBOX"]
+    g.msgs = {"m1": order, "m2": marketing}
+    cal = FakeCalendar([([], "tok-1")])
+
+    sync_account(db, user.id, acct, gmail=g, calendar=cal)
+    receipts = db.query(TimelineItem).filter(TimelineItem.kind == "receipt").all()
+    assert {r.external_id for r in receipts} == {"m1"}
+
+
 def test_calendar_sync_and_cancellation(db, user):
     acct = _account(db, user)
     g = FakeGmail()

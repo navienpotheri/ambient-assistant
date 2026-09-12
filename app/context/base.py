@@ -22,6 +22,14 @@ class CalEvent:
 
 
 @dataclass
+class OrderHit:
+    vendor: str
+    date: str
+    subject: str
+    snippet: str
+
+
+@dataclass
 class LocationView:
     lat: float
     lon: float
@@ -43,6 +51,8 @@ class ContextProvider(Protocol):
     def search_email(self, query: str, max_results: int) -> list[EmailHit]: ...
 
     def upcoming_events(self, days_ahead: int) -> list[CalEvent]: ...
+
+    def recent_orders(self, max_results: int) -> list[OrderHit]: ...
 
     def create_draft(self, to: str, subject: str, body: str) -> str: ...
 

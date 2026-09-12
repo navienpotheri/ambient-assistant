@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse
 router = APIRouter(prefix="/mock")
 
 _DIR = Path(__file__).resolve().parent.parent / "mock"
-_PAGES = {"resy", "food", "movies"}
+_PAGES = {"resy", "food", "movies", "cab"}
 
 
 @router.get("/{page}", response_class=HTMLResponse)

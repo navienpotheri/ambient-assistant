@@ -54,6 +54,17 @@ def emails(db: Session, user_id: int) -> list[TimelineItem]:
     )
 
 
+def receipts(db: Session, user_id: int, limit: int = 20) -> list[TimelineItem]:
+    return list(
+        db.scalars(
+            select(TimelineItem)
+            .where(TimelineItem.user_id == user_id, TimelineItem.kind == "receipt")
+            .order_by(TimelineItem.occurred_at.desc())
+            .limit(limit)
+        ).all()
+    )
+
+
 def events(db: Session, user_id: int) -> list[TimelineItem]:
     return list(
         db.scalars(
