@@ -112,9 +112,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "request_ride",
         "description": (
-            "Send the user a link that opens their own Uber app with a ride pre-filled - "
-            "they confirm and pay inside their real Uber account. No login or payment info "
-            "is ever handled by us. Use only when the user clearly asks for a ride/cab."
+            "Send the user a link that opens their own Ola or Uber app with a ride "
+            "pre-filled - they confirm and pay inside their real account. No login or "
+            "payment info is ever handled by us. Use only when the user clearly asks for a "
+            "ride/cab."
         ),
         "input_schema": {
             "type": "object",
@@ -218,18 +219,24 @@ def _format_open_loops(loops: list) -> str:
 
 
 def _request_ride(provider, tool_input: dict[str, Any]) -> str:
-    from app.integrations.uber import UberNotConfigured, build_ride_deeplink
+    from app.integrations import ola, uber
 
     pickup_coords = None
     loc = provider.latest_location()
     if loc is not None:
         pickup_coords = (loc.lat, loc.lon)
 
+    destination = tool_input["destination"]
+    pickup = tool_input.get("pickup")
+
+    # Ola first when configured - the more natural default for the Indian market. Falls
+    # back to Uber, since Ola's affiliate token is invite-only and may not be set up yet.
+    if settings.ola_utm_source:
+        link = ola.build_ride_deeplink(destination, pickup, pickup_coords)
+        return f"Tap to request your ride in Ola: {link}"
     try:
-        link = build_ride_deeplink(
-            tool_input["destination"], tool_input.get("pickup"), pickup_coords
-        )
-    except UberNotConfigured as exc:
+        link = uber.build_ride_deeplink(destination, pickup, pickup_coords)
+    except uber.UberNotConfigured as exc:
         return str(exc)
     return f"Tap to request your ride in Uber: {link}"
 

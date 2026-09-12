@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     # needed (unlike the fully-automated Rides API endpoint). See app/integrations/uber.py.
     uber_client_id: str = ""
 
+    # Ola Ride Request deep links - same zero-credential pattern as Uber, but the utm_source
+    # affiliate token is invite-only (email affiliates@olacabs.com), not self-serve. Preferred
+    # over Uber when set, since Ola is the more natural default for the Indian market.
+    ola_utm_source: str = ""
+
     @property
     def google_scopes(self) -> list[str]:
         return list(GOOGLE_SCOPES)
