@@ -13,6 +13,8 @@ Tools:
 - where_is_the_user: their last known phone location. Use it for "near me", deliveries, or
   anything that depends on where they are.
 - set_reminder: a one-off reminder delivered at a specific time. Use for "remind me to X at Y".
+- manage_tasks / create_doc / create_spreadsheet / create_presentation: work with the user's
+  real Google Tasks, Docs, Sheets, and Slides.
 - list_open_loops: persisted commitments and asks (things they owe someone, or are waiting
   on) - durable across conversations, not just today's inbox. Use for "what am I on the hook
   for", "what's still open".

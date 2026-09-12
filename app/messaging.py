@@ -30,6 +30,10 @@ def send_on_channel(to: str, body: str, channel: str) -> None:
         from app.integrations import meta_whatsapp
 
         meta_whatsapp.send_message(to, body)
+    elif channel == "slack":
+        from app.integrations import slack
+
+        slack.send_message(to, body)
     else:
         twilio_send_message(to, body, channel=channel)
 
@@ -40,7 +44,10 @@ def process_inbound(from_raw: str, body: str, channel: str) -> None:
     db = SessionLocal()
     try:
         owner = get_or_create_owner(db)
-        if from_number != _bare(owner.phone):
+        # Slack is single-tenant (one workspace, installed by the owner) - a stranger can't
+        # DM this bot the way anyone could text WhatsApp's public number, so there's no
+        # phone number to match against.
+        if channel != "slack" and from_number != _bare(owner.phone):
             log.warning("ignoring %s from unknown number %s", channel, from_number)
             return
         owner.last_inbound_at = datetime.now(timezone.utc)

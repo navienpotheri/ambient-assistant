@@ -200,6 +200,68 @@ class TimelineProvider:
         self.db.commit()
         return f"Updated '{item.title}'."
 
+    def list_tasks(self, max_results: int = 20) -> str:
+        if settings.context_source != "google":
+            return "Tasks need a connected Google account."
+        try:
+            from app.integrations import gtasks
+
+            tasks = gtasks.list_tasks(primary_credentials(self.db, self.user_id), max_results)
+        except GoogleNotConnected as exc:
+            return f"Tasks aren't available: {exc}"
+        if not tasks:
+            return "No open tasks."
+        return "\n".join(
+            f"- [{t['id']}] {t['title']}" + (f" (due {t['due']})" if t.get("due") else "")
+            for t in tasks
+        )
+
+    def create_task(self, title: str, notes: str | None = None, due: str | None = None) -> str:
+        if settings.context_source != "google":
+            return "Tasks need a connected Google account."
+        try:
+            from app.integrations import gtasks
+
+            gtasks.create_task(primary_credentials(self.db, self.user_id), title, notes, due)
+        except GoogleNotConnected as exc:
+            return f"Could not create the task: {exc}"
+        return f"Created task '{title}'."
+
+    def create_spreadsheet(self, title: str, rows: list[list[str]]) -> str:
+        if settings.context_source != "google":
+            return "Sheets need a connected Google account."
+        try:
+            from app.integrations import gsheets
+
+            url = gsheets.create_spreadsheet(primary_credentials(self.db, self.user_id), title, rows)
+        except GoogleNotConnected as exc:
+            return f"Could not create the spreadsheet: {exc}"
+        return f"Created spreadsheet '{title}': {url}"
+
+    def create_doc(self, title: str, content: str) -> str:
+        if settings.context_source != "google":
+            return "Docs need a connected Google account."
+        try:
+            from app.integrations import gdocs
+
+            url = gdocs.create_doc(primary_credentials(self.db, self.user_id), title, content)
+        except GoogleNotConnected as exc:
+            return f"Could not create the doc: {exc}"
+        return f"Created doc '{title}': {url}"
+
+    def create_presentation(self, title: str, slides: list[str]) -> str:
+        if settings.context_source != "google":
+            return "Slides need a connected Google account."
+        try:
+            from app.integrations import gslides
+
+            url = gslides.create_presentation(
+                primary_credentials(self.db, self.user_id), title, slides
+            )
+        except GoogleNotConnected as exc:
+            return f"Could not create the presentation: {exc}"
+        return f"Created presentation '{title}': {url}"
+
     def cancel_calendar_event(self, event_id: int) -> str:
         item = self._owned_event(event_id)
         if item is None:

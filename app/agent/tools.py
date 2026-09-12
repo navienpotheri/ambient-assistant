@@ -107,6 +107,68 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "manage_tasks",
+        "description": "List or add to the user's Google Tasks.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "create"]},
+                "title": {"type": "string", "description": "Required for create."},
+                "notes": {"type": "string"},
+                "due": {"type": "string", "description": "ISO date, if given."},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "create_doc",
+        "description": "Create a Google Doc with the given title and text content.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "content": {"type": "string"},
+            },
+            "required": ["title", "content"],
+        },
+    },
+    {
+        "name": "create_spreadsheet",
+        "description": (
+            "Create a Google Sheet with the given title, seeded with rows of data "
+            "(e.g. a comparison table or budget)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "rows": {
+                    "type": "array",
+                    "items": {"type": "array", "items": {"type": "string"}},
+                    "description": "Rows of cell values, first row is usually headers.",
+                },
+            },
+            "required": ["title", "rows"],
+        },
+    },
+    {
+        "name": "create_presentation",
+        "description": "Create a Google Slides deck, one entry per slide.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "slides": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "One string per slide: first line is the slide title, "
+                    "the rest (if any) is the body text.",
+                },
+            },
+            "required": ["title", "slides"],
+        },
+    },
+    {
         "name": "set_reminder",
         "description": (
             "Set a reminder delivered at a specific time. Use for 'remind me to X at/on Y'."
@@ -367,6 +429,19 @@ def _run_web_action(provider, tool_input: dict[str, Any]) -> str:
     return outcome
 
 
+def _manage_tasks(provider, tool_input: dict[str, Any]) -> str:
+    action = tool_input.get("action")
+    if action == "list":
+        return provider.list_tasks(int(tool_input.get("max_results", 20)))
+    if action == "create":
+        if not tool_input.get("title"):
+            return "Need a title to create a task."
+        return provider.create_task(
+            tool_input["title"], tool_input.get("notes"), tool_input.get("due")
+        )
+    return f"Unknown action: {action!r}."
+
+
 def _set_reminder(ctx: ToolContext, tool_input: dict[str, Any]) -> str:
     from app.models import Reminder
 
@@ -423,6 +498,14 @@ def run_tool(name: str, tool_input: dict[str, Any], ctx: ToolContext) -> str:
             return _location(provider)
         if name == "list_recent_orders":
             return _format_orders(provider.recent_orders(int(tool_input.get("max_results", 5))))
+        if name == "manage_tasks":
+            return _manage_tasks(provider, tool_input)
+        if name == "create_doc":
+            return provider.create_doc(tool_input["title"], tool_input["content"])
+        if name == "create_spreadsheet":
+            return provider.create_spreadsheet(tool_input["title"], tool_input["rows"])
+        if name == "create_presentation":
+            return provider.create_presentation(tool_input["title"], tool_input["slides"])
         if name == "set_reminder":
             return _set_reminder(ctx, tool_input)
         if name == "list_open_loops":

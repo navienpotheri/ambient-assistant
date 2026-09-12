@@ -88,6 +88,31 @@ def test_cancel_calendar_event_missing_id_reports_not_found(provider):
     assert "could not find" in msg.lower()
 
 
+def test_list_tasks_without_google_connected(provider):
+    msg = provider.list_tasks(20)
+    assert "not available" in msg.lower() or "connected" in msg.lower()
+
+
+def test_create_task_without_google_connected(provider):
+    msg = provider.create_task("Buy milk")
+    assert "could not create" in msg.lower() or "connected" in msg.lower()
+
+
+def test_create_spreadsheet_without_google_connected(provider):
+    msg = provider.create_spreadsheet("Budget", [["Item", "Cost"]])
+    assert "could not create" in msg.lower() or "connected" in msg.lower()
+
+
+def test_create_doc_without_google_connected(provider):
+    msg = provider.create_doc("Notes", "Some content")
+    assert "could not create" in msg.lower() or "connected" in msg.lower()
+
+
+def test_create_presentation_without_google_connected(provider):
+    msg = provider.create_presentation("Trip plan", ["Day 1\nArrive"])
+    assert "could not create" in msg.lower() or "connected" in msg.lower()
+
+
 def test_recent_orders(db, provider, user):
     assert provider.recent_orders(5) == []
     db.add(

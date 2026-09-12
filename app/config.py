@@ -10,6 +10,10 @@ GOOGLE_SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.compose",
     "https://www.googleapis.com/auth/calendar.events",
+    "https://www.googleapis.com/auth/documents",
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/presentations",
+    "https://www.googleapis.com/auth/tasks",
 ]
 
 
@@ -60,7 +64,11 @@ class Settings(BaseSettings):
     meta_whatsapp_verify_token: str = ""  # a string you invent; must match the webhook config
     meta_graph_version: str = "v21.0"
 
-    # Which channel the proactivity engine sends on: "sms" | "whatsapp" | "meta_whatsapp".
+    # Slack - Bot Token + Events API, same webhook-receiver shape as Meta WhatsApp.
+    slack_bot_token: str = ""  # xoxb-... from OAuth & Permissions, after adding im:history/im:read
+    slack_signing_secret: str = ""  # from Basic Information > App Credentials
+
+    # Which channel the proactivity engine sends on: "sms" | "whatsapp" | "meta_whatsapp" | "slack".
     primary_channel: str = "sms"
 
     assistant_name: str = "your assistant"
