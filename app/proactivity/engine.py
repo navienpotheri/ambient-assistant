@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.ingest import timeline as tlq
-from app.models import Message, Nudge, User
+from app.models import Message, Nudge, Reminder, User
 from app.proactivity.detectors import ALL_DETECTORS, meeting_prep
 from app.proactivity.policy import PolicyConfig, decide
 from app.proactivity.types import Candidate, Timeline
@@ -169,6 +169,39 @@ def run_sweep(
         len(result.digest_items),
     )
     return result
+
+
+def check_due_reminders(
+    db: Session, user_id: int, *, now: datetime | None = None, send: bool = True
+) -> list[str]:
+    """Deliver any reminder whose due_at has passed. Returns the messages sent."""
+    now = now or _utcnow()
+    due = list(
+        db.scalars(
+            select(Reminder).where(
+                Reminder.user_id == user_id,
+                Reminder.status == "pending",
+                Reminder.due_at <= now,
+            )
+        ).all()
+    )
+    if not due:
+        return []
+
+    owner = db.get(User, user_id)
+    sent: list[str] = []
+    for r in due:
+        sent.append(r.message)
+        if not send:
+            # A dry run previews what WOULD fire; it must not mark the reminder sent, or
+            # the real reminder would be silently lost the next time this actually runs.
+            continue
+        if owner and owner.phone:
+            _deliver(db, owner, r.message, now)
+        r.status = "sent"
+        r.sent_at = now
+    db.commit()
+    return sent
 
 
 def build_digest(

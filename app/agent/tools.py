@@ -107,6 +107,20 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "set_reminder",
+        "description": (
+            "Set a reminder delivered at a specific time. Use for 'remind me to X at/on Y'."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "message": {"type": "string", "description": "What to remind them."},
+                "due_at": {"type": "string", "description": "ISO datetime to send it."},
+            },
+            "required": ["message", "due_at"],
+        },
+    },
+    {
         "name": "list_open_loops",
         "description": (
             "List persisted commitments and asks the user is tracking - things they owe "
@@ -353,6 +367,21 @@ def _run_web_action(provider, tool_input: dict[str, Any]) -> str:
     return outcome
 
 
+def _set_reminder(ctx: ToolContext, tool_input: dict[str, Any]) -> str:
+    from app.models import Reminder
+
+    try:
+        due_at = datetime.fromisoformat(tool_input["due_at"])
+    except (KeyError, ValueError):
+        return "Could not set that reminder - the time wasn't understood."
+    if due_at.tzinfo is None:
+        due_at = due_at.replace(tzinfo=timezone.utc)
+
+    ctx.db.add(Reminder(user_id=ctx.user_id, message=tool_input["message"], due_at=due_at))
+    ctx.db.commit()
+    return f"Reminder set for {due_at.strftime('%a %d %b %Y %H:%M UTC')}: {tool_input['message']}"
+
+
 def _manage_calendar_event(provider, tool_input: dict[str, Any]) -> str:
     action = tool_input.get("action")
     if action == "create":
@@ -394,6 +423,8 @@ def run_tool(name: str, tool_input: dict[str, Any], ctx: ToolContext) -> str:
             return _location(provider)
         if name == "list_recent_orders":
             return _format_orders(provider.recent_orders(int(tool_input.get("max_results", 5))))
+        if name == "set_reminder":
+            return _set_reminder(ctx, tool_input)
         if name == "list_open_loops":
             status = tool_input.get("status", "open")
             return _format_open_loops(list_open_loops(ctx.db, ctx.user_id, status))

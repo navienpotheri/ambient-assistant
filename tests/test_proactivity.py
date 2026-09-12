@@ -4,8 +4,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.models import Message, Nudge, TimelineItem
+from app.models import Message, Nudge, Reminder, TimelineItem
 from app.proactivity import build_digest, run_sweep
+from app.proactivity.engine import check_due_reminders
 from app.proactivity.detectors import awaiting_reply, deadline_from_email, promise_made
 from app.proactivity.policy import PolicyConfig, decide
 from app.proactivity.types import Candidate, TLEmail, Timeline
@@ -151,3 +152,39 @@ def test_digest_bundles_held_items(db, synthetic):
         assert text and text.startswith("A few things")
     else:
         assert text is None
+
+
+# ---- reminders -------------------------------------------------------------
+
+def test_check_due_reminders_delivers_and_marks_sent(db, user):
+    db.add(Reminder(user_id=user.id, message="Call mom", due_at=NOW - timedelta(minutes=1)))
+    db.commit()
+
+    sent = check_due_reminders(db, user.id, now=NOW)
+
+    assert sent == ["Call mom"]
+    row = db.query(Reminder).one()
+    assert row.status == "sent"
+    assert row.sent_at is not None
+    assert db.query(Message).filter(Message.role == "assistant").count() == 1
+
+
+def test_check_due_reminders_ignores_future_ones(db, user):
+    db.add(Reminder(user_id=user.id, message="Later", due_at=NOW + timedelta(hours=1)))
+    db.commit()
+
+    sent = check_due_reminders(db, user.id, now=NOW)
+
+    assert sent == []
+    assert db.query(Reminder).one().status == "pending"
+
+
+def test_check_due_reminders_dry_run_does_not_mark_sent(db, user):
+    db.add(Reminder(user_id=user.id, message="Call mom", due_at=NOW - timedelta(minutes=1)))
+    db.commit()
+
+    sent = check_due_reminders(db, user.id, now=NOW, send=False)
+
+    assert sent == ["Call mom"], "dry run should still report what would fire"
+    assert db.query(Message).count() == 0  # nothing actually delivered
+    assert db.query(Reminder).one().status == "pending"  # not lost - still fires for real later

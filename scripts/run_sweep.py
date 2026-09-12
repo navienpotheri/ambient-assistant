@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from app import models  # noqa: F401
 from app.db import Base, SessionLocal, engine
 from app.proactivity import run_sweep
+from app.proactivity.engine import check_due_reminders
 from app.users import get_or_create_owner
 
 
@@ -33,10 +34,18 @@ def main() -> None:
     try:
         user = get_or_create_owner(db)
         result = run_sweep(db, user.id, now=now, send=not args.dry_run)
+
+        # Reminders don't depend on the timeline, so check them even if the sweep itself
+        # was skipped (e.g. an empty timeline).
+        reminders = check_due_reminders(db, user.id, now=now, send=not args.dry_run)
+        print(f"REMINDERS DUE ({len(reminders)}){' [dry run]' if args.dry_run else ''}:")
+        for m in reminders:
+            print(f"  - {m}")
+
         if result.skipped:
-            print(f"skipped: {result.skipped}")
+            print(f"\nsweep skipped: {result.skipped}")
             return
-        print(f"{len(result.candidates)} candidate(s) at {result.now:%Y-%m-%d %H:%M %Z}\n")
+        print(f"\n{len(result.candidates)} candidate(s) at {result.now:%Y-%m-%d %H:%M %Z}\n")
         print(f"NUDGES ({len(result.nudges)}){' [dry run]' if args.dry_run else ''}:")
         for m in result.nudges:
             print(f"  - {m}")
