@@ -65,6 +65,33 @@ def test_search_parses_offers(monkeypatch):
     assert offers[0].stops == 0
 
 
+def test_search_sorts_cheapest_first(monkeypatch):
+    def offer(name, amount):
+        return {
+            "owner": {"name": name},
+            "total_amount": amount,
+            "total_currency": "INR",
+            "slices": [{"duration": "PT2H", "segments": [
+                {"departing_at": "2026-12-01T06:00:00", "arriving_at": "2026-12-01T08:00:00"}
+            ]}],
+        }
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {"data": {"offers": [
+                offer("Pricey Air", "9000.00"),
+                offer("Budget Air", "3000.00"),
+                offer("Mid Air", "5000.00"),
+            ]}}
+
+    monkeypatch.setattr(duffel.httpx, "post", lambda *a, **kw: FakeResp())
+    offers = duffel.search_flights("DEL", "BLR", "2026-12-01")
+
+    assert [o.airline for o in offers] == ["Budget Air", "Mid Air", "Pricey Air"]
+
+
 def test_search_includes_return_slice(monkeypatch):
     captured = {}
 

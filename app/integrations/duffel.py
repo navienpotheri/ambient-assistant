@@ -98,7 +98,9 @@ def search_flights(
         log.error("Duffel offer_requests failed (%s): %s", resp.status_code, resp.text[:500])
         raise DuffelRequestFailed(f"Duffel returned {resp.status_code}")
 
-    offers = resp.json().get("data", {}).get("offers", [])[:max_results]
+    offers = resp.json().get("data", {}).get("offers", [])
+    offers.sort(key=lambda o: float(o.get("total_amount") or "inf"))
+    offers = offers[:max_results]
     out: list[FlightOffer] = []
     for o in offers:
         sl = o.get("slices", [{}])[0]

@@ -112,9 +112,9 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "search_flights",
         "description": (
-            "Search real flight prices and options (one-way or round-trip). Read-only - "
-            "does not book anything. Use for 'find me a flight', 'what's the best price "
-            "for a flight to X'."
+            "Search real flight prices and options (one-way or round-trip), cheapest first. "
+            "Read-only - does not book anything. Use for 'find me a flight', 'what's the "
+            "best price for a flight to X'."
         ),
         "input_schema": {
             "type": "object",
@@ -245,10 +245,11 @@ def _format_flights(offers: list) -> str:
     if not offers:
         return "No flights found for that search."
     lines = []
-    for o in offers:
+    for i, o in enumerate(offers):
         stop_label = "nonstop" if o.stops == 0 else f"{o.stops} stop(s)"
+        cheapest = " (cheapest)" if i == 0 else ""
         lines.append(
-            f"{o.airline}: {o.price} {o.currency} - departs {o.departure}, "
+            f"{o.airline}: {o.price} {o.currency}{cheapest} - departs {o.departure}, "
             f"arrives {o.arrival} ({stop_label})"
         )
     return "\n".join(lines)
