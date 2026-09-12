@@ -50,21 +50,37 @@ def verify_webhook(mode: str | None, token: str | None, challenge: str | None) -
     return None
 
 
+def _first_message(payload: dict) -> dict | None:
+    try:
+        messages = payload["entry"][0]["changes"][0]["value"].get("messages")
+        return messages[0] if messages else None
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
 def parse_inbound(payload: dict) -> tuple[str, str] | None:
     """Pull (from_e164, body) out of a Meta webhook POST body. None if not a user text message."""
+    msg = _first_message(payload)
+    if msg is None or msg.get("type") != "text":
+        return None
     try:
-        entry = payload["entry"][0]
-        change = entry["changes"][0]
-        value = change["value"]
-        messages = value.get("messages")
-        if not messages:
-            return None  # status callbacks (sent/delivered/read) land here too - ignore
-        msg = messages[0]
-        if msg.get("type") != "text":
-            return None
         from_digits = msg["from"]
         body = msg["text"]["body"]
-    except (KeyError, IndexError, TypeError):
-        log.warning("could not parse Meta WhatsApp webhook payload: %r", payload)
+    except (KeyError, TypeError):
+        log.warning("could not parse Meta WhatsApp text payload: %r", payload)
         return None
     return f"+{from_digits.lstrip('+')}", body
+
+
+def parse_inbound_location(payload: dict) -> tuple[str, float, float] | None:
+    """Pull (from_e164, lat, lon) out of a Meta webhook POST body. None if not a location share."""
+    msg = _first_message(payload)
+    if msg is None or msg.get("type") != "location":
+        return None
+    try:
+        from_digits = msg["from"]
+        loc = msg["location"]
+        return f"+{from_digits.lstrip('+')}", float(loc["latitude"]), float(loc["longitude"])
+    except (KeyError, TypeError, ValueError):
+        log.warning("could not parse Meta WhatsApp location payload: %r", payload)
+        return None

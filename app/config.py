@@ -72,6 +72,10 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:8000/oauth/google/callback"
 
+    # Uber Ride Request deep links - self-serve client_id, no credentials, no Uber approval
+    # needed (unlike the fully-automated Rides API endpoint). See app/integrations/uber.py.
+    uber_client_id: str = ""
+
     @property
     def google_scopes(self) -> list[str]:
         return list(GOOGLE_SCOPES)

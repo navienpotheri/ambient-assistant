@@ -41,6 +41,25 @@ def reverse_geocode(lat: float, lon: float) -> tuple[str | None, str | None]:
         return None, None
 
 
+def geocode(address: str) -> tuple[float, float] | None:
+    """Forward-geocode a free-text address to (lat, lon). Best-effort; None on any failure."""
+    try:
+        resp = httpx.get(
+            f"{settings.nominatim_url}/search",
+            params={"format": "jsonv2", "q": address, "limit": 1},
+            headers={"User-Agent": settings.nominatim_user_agent},
+            timeout=6.0,
+        )
+        resp.raise_for_status()
+        results = resp.json()
+        if not results:
+            return None
+        return float(results[0]["lat"]), float(results[0]["lon"])
+    except Exception as exc:  # noqa: BLE001 - geocoding is optional
+        log.warning("forward geocode failed for %r: %s", address, exc)
+        return None
+
+
 def record_ping(
     db: Session,
     user_id: int,

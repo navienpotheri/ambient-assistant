@@ -25,7 +25,6 @@ _CATEGORY_SITES = {
     "restaurant": "mock/resy",
     "food_delivery": "mock/food",
     "movie": "mock/movies",
-    "rideshare": "mock/cab",
 }
 # Categories where a successful booking is worth putting on the calendar too.
 _CALENDAR_CATEGORIES = {"restaurant", "movie"}
@@ -111,20 +110,41 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "request_ride",
+        "description": (
+            "Send the user a link that opens their own Uber app with a ride pre-filled - "
+            "they confirm and pay inside their real Uber account. No login or payment info "
+            "is ever handled by us. Use only when the user clearly asks for a ride/cab."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "destination": {"type": "string", "description": "Where they want to go."},
+                "pickup": {
+                    "type": "string",
+                    "description": "Pickup address, if given. Otherwise their last known "
+                    "phone location is used, falling back to their current GPS location "
+                    "inside the Uber app.",
+                },
+            },
+            "required": ["destination"],
+        },
+    },
+    {
         "name": "web_action",
         "description": (
             "Complete a real task on a website by driving a browser: book a restaurant table, "
-            "order food delivery, book movie tickets, or request a ride. Can take up to a "
-            "minute. Use only when the user clearly asks for one of these actions, and pick "
-            "the first reasonable option unless they said otherwise. Report the outcome, "
-            "including any confirmation code."
+            "order food delivery, or book movie tickets. Can take up to a minute. Use only "
+            "when the user clearly asks for one of these actions, and pick the first "
+            "reasonable option unless they said otherwise. Report the outcome, including any "
+            "confirmation code. For rides/cabs, use request_ride instead."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "category": {
                     "type": "string",
-                    "enum": ["restaurant", "food_delivery", "movie", "rideshare"],
+                    "enum": ["restaurant", "food_delivery", "movie"],
                     "description": "Which kind of site to use.",
                 },
                 "task": {
@@ -197,6 +217,23 @@ def _format_open_loops(loops: list) -> str:
     return "\n".join(lines)
 
 
+def _request_ride(provider, tool_input: dict[str, Any]) -> str:
+    from app.integrations.uber import UberNotConfigured, build_ride_deeplink
+
+    pickup_coords = None
+    loc = provider.latest_location()
+    if loc is not None:
+        pickup_coords = (loc.lat, loc.lon)
+
+    try:
+        link = build_ride_deeplink(
+            tool_input["destination"], tool_input.get("pickup"), pickup_coords
+        )
+    except UberNotConfigured as exc:
+        return str(exc)
+    return f"Tap to request your ride in Uber: {link}"
+
+
 def _run_web_action(provider, tool_input: dict[str, Any]) -> str:
     from app.integrations.web_action import WebActionUnavailable, run_web_task
 
@@ -244,6 +281,8 @@ def run_tool(name: str, tool_input: dict[str, Any], ctx: ToolContext) -> str:
             return provider.create_draft(
                 tool_input["to"], tool_input["subject"], tool_input["body"]
             )
+        if name == "request_ride":
+            return _request_ride(provider, tool_input)
         if name == "web_action":
             return _run_web_action(provider, tool_input)
     except ContextNotConnected as exc:

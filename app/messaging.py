@@ -10,6 +10,7 @@ from fastapi import BackgroundTasks, Request, Response
 from app.agent.loop import handle_message
 from app.config import settings
 from app.db import SessionLocal
+from app.ingest.location import record_ping
 from app.integrations.twilio_client import send_message as twilio_send_message
 from app.integrations.twilio_client import valid_signature
 from app.users import get_or_create_owner
@@ -51,6 +52,24 @@ def process_inbound(from_raw: str, body: str, channel: str) -> None:
         send_on_channel(
             from_number, "Something went wrong on my end. Try again shortly.", channel
         )
+    finally:
+        db.close()
+
+
+def process_inbound_location(from_raw: str, lat: float, lon: float, channel: str) -> None:
+    """Background task: records a shared WhatsApp location pin and acks it."""
+    from_number = _bare(from_raw)
+    db = SessionLocal()
+    try:
+        owner = get_or_create_owner(db)
+        if from_number != _bare(owner.phone):
+            log.warning("ignoring %s location from unknown number %s", channel, from_number)
+            return
+        ping = record_ping(db, owner.id, lat=lat, lon=lon, source=channel)
+        where = ping.place or f"{lat:.4f}, {lon:.4f}"
+        send_on_channel(from_number, f"Got it - noted you're near {where}.", channel)
+    except Exception:
+        log.exception("failed handling %s location from %s", channel, from_raw)
     finally:
         db.close()
 

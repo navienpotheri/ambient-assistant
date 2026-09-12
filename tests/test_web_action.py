@@ -59,17 +59,6 @@ PLANS = {
         ],
         "MOV-7T2X",
     ),
-    "cab": (
-        [
-            ("pickup", "fill", "210 Bryant St"),
-            ("dropoff", "fill", "SFO Airport"),
-            ("find rides", "click", None),
-            ("request", "click", None),
-            ("name", "fill", "Alex Rivera"),
-            ("request ride", "click", None),
-        ],
-        "RIDE-8H2M",
-    ),
 }
 
 

@@ -5,7 +5,7 @@ import logging
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 
 from app.integrations import meta_whatsapp
-from app.messaging import process_inbound
+from app.messaging import process_inbound, process_inbound_location
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -31,4 +31,10 @@ async def inbound(request: Request, background: BackgroundTasks) -> Response:
     if parsed is not None:
         from_number, body = parsed
         background.add_task(process_inbound, from_number, body, "meta_whatsapp")
+        return Response(status_code=200)
+
+    loc = meta_whatsapp.parse_inbound_location(payload)
+    if loc is not None:
+        from_number, lat, lon = loc
+        background.add_task(process_inbound_location, from_number, lat, lon, "meta_whatsapp")
     return Response(status_code=200)

@@ -56,6 +56,35 @@ def test_parse_inbound_malformed_payload_is_none():
     assert meta_whatsapp.parse_inbound({"entry": []}) is None
 
 
+def test_parse_inbound_location_extracts_lat_lon():
+    payload = {
+        "entry": [{"changes": [{"value": {"messages": [{
+            "from": "919000000000",
+            "type": "location",
+            "location": {"latitude": 37.7749, "longitude": -122.4194},
+        }]}}]}]
+    }
+    assert meta_whatsapp.parse_inbound_location(payload) == ("+919000000000", 37.7749, -122.4194)
+
+
+def test_parse_inbound_location_ignores_text():
+    payload = {
+        "entry": [{"changes": [{"value": {"messages": [
+            {"from": "1", "type": "text", "text": {"body": "hi"}}
+        ]}}]}]
+    }
+    assert meta_whatsapp.parse_inbound_location(payload) is None
+
+
+def test_parse_inbound_text_ignores_location():
+    payload = {
+        "entry": [{"changes": [{"value": {"messages": [{
+            "from": "1", "type": "location", "location": {"latitude": 1.0, "longitude": 2.0},
+        }]}}]}]
+    }
+    assert meta_whatsapp.parse_inbound(payload) is None
+
+
 def test_send_message_posts_to_graph_api(monkeypatch):
     captured = {}
 
@@ -101,3 +130,20 @@ def test_inbound_route_schedules_agent(monkeypatch):
     assert resp.status_code == 200
     assert len(bg.tasks) == 1
     assert bg.tasks[0].args == ("+919000000000", "hi", "meta_whatsapp")
+
+
+def test_inbound_route_schedules_location(monkeypatch):
+    from starlette.background import BackgroundTasks
+
+    payload = {
+        "entry": [{"changes": [{"value": {"messages": [{
+            "from": "919000000000", "type": "location",
+            "location": {"latitude": 37.7749, "longitude": -122.4194},
+        }]}}]}]
+    }
+    req = FakeRequest(json_body=payload)
+    bg = BackgroundTasks()
+    resp = asyncio.run(route.inbound(req, bg))
+    assert resp.status_code == 200
+    assert len(bg.tasks) == 1
+    assert bg.tasks[0].args == ("+919000000000", 37.7749, -122.4194, "meta_whatsapp")
