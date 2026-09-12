@@ -18,6 +18,11 @@ MAX_TURNS = 6
 HISTORY_LIMIT = 10
 MAX_TOKENS = 1024
 
+# Server-executed by Anthropic - Claude decides when to search, the API does the fetch, and
+# the result lands back in the same response. No client-side tool_result round trip needed,
+# so the existing tool_use-only dispatch loop below already handles it correctly untouched.
+WEB_SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_uses": 3}
+
 
 def _client() -> anthropic.Anthropic:
     return anthropic.Anthropic(api_key=settings.anthropic_api_key)
@@ -69,7 +74,7 @@ def handle_message(
             model=settings.anthropic_model,
             max_tokens=MAX_TOKENS,
             system=system,
-            tools=TOOLS_SPEC,
+            tools=TOOLS_SPEC + [WEB_SEARCH_TOOL],
             messages=messages,
         )
         messages.append({"role": "assistant", "content": resp.content})

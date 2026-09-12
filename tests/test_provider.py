@@ -49,6 +49,45 @@ def test_add_event_lands_on_timeline(db, provider, user):
     assert after == before + 1
 
 
+def test_upcoming_events_expose_timeline_id(db, provider, user):
+    ev = provider.upcoming_events(10)[0]
+    item = db.query(TimelineItem).filter(TimelineItem.title == ev.title, TimelineItem.kind == "event").one()
+    assert ev.id == item.id
+
+
+def test_update_calendar_event_changes_title_and_time(db, provider, user):
+    provider.add_event("Dinner", NOW.isoformat(), (NOW + timedelta(hours=2)).isoformat())
+    item = db.query(TimelineItem).filter(TimelineItem.title == "Dinner").one()
+
+    new_start = NOW + timedelta(days=1)
+    msg = provider.update_calendar_event(item.id, title="Dinner (moved)", start_iso=new_start.isoformat())
+
+    assert "Dinner (moved)" in msg
+    db.refresh(item)
+    assert item.title == "Dinner (moved)"
+    assert item.occurred_at.replace(tzinfo=timezone.utc) == new_start.replace(microsecond=item.occurred_at.microsecond)
+
+
+def test_update_calendar_event_missing_id_reports_not_found(provider):
+    msg = provider.update_calendar_event(999999, title="x")
+    assert "could not find" in msg.lower()
+
+
+def test_cancel_calendar_event_removes_it(db, provider, user):
+    provider.add_event("Dinner", NOW.isoformat(), (NOW + timedelta(hours=2)).isoformat())
+    item = db.query(TimelineItem).filter(TimelineItem.title == "Dinner").one()
+
+    msg = provider.cancel_calendar_event(item.id)
+
+    assert "Cancelled 'Dinner'" in msg
+    assert db.get(TimelineItem, item.id) is None
+
+
+def test_cancel_calendar_event_missing_id_reports_not_found(provider):
+    msg = provider.cancel_calendar_event(999999)
+    assert "could not find" in msg.lower()
+
+
 def test_recent_orders(db, provider, user):
     assert provider.recent_orders(5) == []
     db.add(

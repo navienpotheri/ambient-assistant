@@ -170,6 +170,41 @@ class CalendarApiReader:
             "end": end.get("dateTime") or end.get("date"),
         }
 
+    def create_event(
+        self, summary: str, start_iso: str, end_iso: str, location: str | None = None
+    ) -> dict:
+        body: dict = {"summary": summary, "start": {"dateTime": start_iso}, "end": {"dateTime": end_iso}}
+        if location:
+            body["location"] = location
+        return self._svc.events().insert(calendarId="primary", body=body).execute()
+
+    def update_event(
+        self,
+        event_id: str,
+        *,
+        title: str | None = None,
+        start_iso: str | None = None,
+        end_iso: str | None = None,
+        location: str | None = None,
+    ) -> dict:
+        body: dict = {}
+        if title:
+            body["summary"] = title
+        if start_iso:
+            body["start"] = {"dateTime": start_iso}
+        if end_iso:
+            body["end"] = {"dateTime": end_iso}
+        if location:
+            body["location"] = location
+        return (
+            self._svc.events()
+            .patch(calendarId="primary", eventId=event_id, body=body)
+            .execute()
+        )
+
+    def delete_event(self, event_id: str) -> None:
+        self._svc.events().delete(calendarId="primary", eventId=event_id).execute()
+
     def start_watch(self, callback_url: str, channel_id: str, token: str) -> dict:
         return (
             self._svc.events()

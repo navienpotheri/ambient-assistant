@@ -15,6 +15,7 @@ class EmailHit:
 
 @dataclass
 class CalEvent:
+    id: int
     start: str
     end: str
     title: str
@@ -59,5 +60,17 @@ class ContextProvider(Protocol):
     def add_event(
         self, title: str, start_iso: str, end_iso: str, location: str | None = None
     ) -> str: ...
+
+    def update_calendar_event(
+        self,
+        event_id: int,
+        *,
+        title: str | None = None,
+        start_iso: str | None = None,
+        end_iso: str | None = None,
+        location: str | None = None,
+    ) -> str: ...
+
+    def cancel_calendar_event(self, event_id: int) -> str: ...
 
     def latest_location(self) -> LocationView | None: ...

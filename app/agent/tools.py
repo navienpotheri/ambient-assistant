@@ -47,12 +47,41 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     },
     {
         "name": "get_calendar",
-        "description": "List the user's upcoming calendar events.",
+        "description": (
+            "List the user's upcoming calendar events. Each is shown with an [id] - use it "
+            "with manage_calendar_event to update or cancel that event."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "days_ahead": {"type": "integer", "default": 7, "minimum": 1, "maximum": 60}
             },
+        },
+    },
+    {
+        "name": "manage_calendar_event",
+        "description": (
+            "Create, reschedule, or cancel a calendar event. Writes to the user's real "
+            "Google Calendar when connected. For update/cancel, first use get_calendar to "
+            "find the event's [id]."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["create", "update", "cancel"]},
+                "event_id": {
+                    "type": "integer",
+                    "description": "Required for update/cancel - the [id] from get_calendar.",
+                },
+                "title": {"type": "string"},
+                "start_iso": {
+                    "type": "string",
+                    "description": "ISO datetime. Required for create.",
+                },
+                "end_iso": {"type": "string", "description": "ISO datetime."},
+                "location": {"type": "string"},
+            },
+            "required": ["action"],
         },
     },
     {
@@ -204,7 +233,8 @@ def _format_events(events: list[CalEvent]) -> str:
     if not events:
         return "No events in that range."
     return "\n".join(
-        f"- {e.start} to {e.end}: {e.title}" + (f" (@ {e.location})" if e.location else "")
+        f"- [{e.id}] {e.start} to {e.end}: {e.title}"
+        + (f" (@ {e.location})" if e.location else "")
         for e in events
     )
 
@@ -323,6 +353,32 @@ def _run_web_action(provider, tool_input: dict[str, Any]) -> str:
     return outcome
 
 
+def _manage_calendar_event(provider, tool_input: dict[str, Any]) -> str:
+    action = tool_input.get("action")
+    if action == "create":
+        if not tool_input.get("start_iso") or not tool_input.get("end_iso"):
+            return "Need a start and end time to create an event."
+        return provider.add_event(
+            title=tool_input.get("title") or "Untitled event",
+            start_iso=tool_input["start_iso"],
+            end_iso=tool_input.get("end_iso"),
+            location=tool_input.get("location"),
+        )
+    if action in ("update", "cancel") and "event_id" not in tool_input:
+        return "Need the event's [id] from get_calendar to update or cancel it."
+    if action == "update":
+        return provider.update_calendar_event(
+            int(tool_input["event_id"]),
+            title=tool_input.get("title"),
+            start_iso=tool_input.get("start_iso"),
+            end_iso=tool_input.get("end_iso"),
+            location=tool_input.get("location"),
+        )
+    if action == "cancel":
+        return provider.cancel_calendar_event(int(tool_input["event_id"]))
+    return f"Unknown action: {action!r}."
+
+
 def run_tool(name: str, tool_input: dict[str, Any], ctx: ToolContext) -> str:
     provider = get_context_provider(ctx.db, ctx.user_id)
     try:
@@ -332,6 +388,8 @@ def run_tool(name: str, tool_input: dict[str, Any], ctx: ToolContext) -> str:
             )
         if name == "get_calendar":
             return _format_events(provider.upcoming_events(int(tool_input.get("days_ahead", 7))))
+        if name == "manage_calendar_event":
+            return _manage_calendar_event(provider, tool_input)
         if name == "where_is_the_user":
             return _location(provider)
         if name == "list_recent_orders":

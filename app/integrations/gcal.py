@@ -26,9 +26,10 @@ def upcoming(creds: Credentials, days_ahead: int = 7) -> list[CalEvent]:
         .execute()
     )
     events: list[CalEvent] = []
-    for e in resp.get("items", []):
+    for i, e in enumerate(resp.get("items", [])):
         events.append(
             CalEvent(
+                id=i,
                 start=e["start"].get("dateTime", e["start"].get("date", "?")),
                 end=e["end"].get("dateTime", e["end"].get("date", "?")),
                 title=e.get("summary", "(no title)"),

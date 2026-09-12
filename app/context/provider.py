@@ -17,7 +17,7 @@ from app.context.base import CalEvent, EmailHit, LocationView, OrderHit
 from app.context.ranking import rank_emails
 from app.ingest import timeline as tl
 from app.integrations.google_oauth import GoogleNotConnected, primary_credentials
-from app.models import Draft, LocationPing
+from app.models import Draft, LocationPing, TimelineItem
 
 
 def _fmt(dt: datetime) -> str:
@@ -55,6 +55,7 @@ class TimelineProvider:
             if ev.end_at >= now and ev.start_at <= end:
                 out.append(
                     CalEvent(
+                        id=it.id,
                         start=_fmt(ev.start_at),
                         end=_fmt(ev.end_at),
                         title=ev.title,
@@ -125,11 +126,23 @@ class TimelineProvider:
             start = datetime.fromisoformat(start_iso)
         except ValueError:
             return "Could not add the event - the start time wasn't understood."
+
+        external_id, source = None, "local"
+        if settings.context_source == "google":
+            try:
+                from app.ingest.google_api import CalendarApiReader
+
+                reader = CalendarApiReader(primary_credentials(self.db, self.user_id))
+                result = reader.create_event(title, start_iso, end_iso, location=location)
+                external_id, source = result["id"], "gcal"
+            except GoogleNotConnected:
+                pass
+
         tl.upsert_item(
             self.db,
             self.user_id,
-            source="local",
-            external_id=f"evt-{int(start.timestamp())}-{abs(hash(title)) % 10000}",
+            source=source,
+            external_id=external_id or f"evt-{int(start.timestamp())}-{abs(hash(title)) % 10000}",
             kind="event",
             title=title,
             body="",
@@ -139,4 +152,69 @@ class TimelineProvider:
             data={"end": end_iso},
         )
         self.db.commit()
-        return f"Added '{title}' to the user's calendar."
+        where = "your Google Calendar" if source == "gcal" else "the assistant's local calendar"
+        return f"Added '{title}' to {where}."
+
+    def _owned_event(self, event_id: int) -> TimelineItem | None:
+        item = self.db.get(TimelineItem, event_id)
+        if item is None or item.user_id != self.user_id or item.kind != "event":
+            return None
+        return item
+
+    def update_calendar_event(
+        self,
+        event_id: int,
+        *,
+        title: str | None = None,
+        start_iso: str | None = None,
+        end_iso: str | None = None,
+        location: str | None = None,
+    ) -> str:
+        item = self._owned_event(event_id)
+        if item is None:
+            return "Could not find that event - use get_calendar to look up its id."
+
+        if item.source == "gcal" and settings.context_source == "google":
+            try:
+                from app.ingest.google_api import CalendarApiReader
+
+                reader = CalendarApiReader(primary_credentials(self.db, self.user_id))
+                reader.update_event(
+                    item.external_id,
+                    title=title,
+                    start_iso=start_iso,
+                    end_iso=end_iso,
+                    location=location,
+                )
+            except GoogleNotConnected:
+                pass
+
+        if title:
+            item.title = title
+        if start_iso:
+            item.occurred_at = datetime.fromisoformat(start_iso)
+        if end_iso:
+            item.data = {**(item.data or {}), "end": end_iso}
+        if location:
+            item.location = location
+        self.db.commit()
+        return f"Updated '{item.title}'."
+
+    def cancel_calendar_event(self, event_id: int) -> str:
+        item = self._owned_event(event_id)
+        if item is None:
+            return "Could not find that event - use get_calendar to look up its id."
+
+        title = item.title
+        if item.source == "gcal" and settings.context_source == "google":
+            try:
+                from app.ingest.google_api import CalendarApiReader
+
+                reader = CalendarApiReader(primary_credentials(self.db, self.user_id))
+                reader.delete_event(item.external_id)
+            except GoogleNotConnected:
+                pass
+
+        self.db.delete(item)
+        self.db.commit()
+        return f"Cancelled '{title}'."
