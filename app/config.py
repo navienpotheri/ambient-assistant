@@ -81,6 +81,11 @@ class Settings(BaseSettings):
     # over Uber when set, since Ola is the more natural default for the Indian market.
     ola_utm_source: str = ""
 
+    # Duffel flight search (real GDS-backed data, sandbox key is free/self-serve). Search
+    # only for now - booking would make us the merchant of record and needs a real payment
+    # decision (Stripe) first. See app/integrations/duffel.py.
+    duffel_api_key: str = ""
+
     @property
     def google_scopes(self) -> list[str]:
         return list(GOOGLE_SCOPES)

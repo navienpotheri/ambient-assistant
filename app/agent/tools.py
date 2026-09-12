@@ -110,6 +110,29 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "search_flights",
+        "description": (
+            "Search real flight prices and options (one-way or round-trip). Read-only - "
+            "does not book anything. Use for 'find me a flight', 'what's the best price "
+            "for a flight to X'."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "origin": {"type": "string", "description": "Origin airport or city IATA code, e.g. 'DEL', 'BLR'."},
+                "destination": {"type": "string", "description": "Destination IATA code."},
+                "departure_date": {"type": "string", "description": "ISO date, YYYY-MM-DD."},
+                "return_date": {"type": "string", "description": "ISO date for a round trip. Omit for one-way."},
+                "cabin_class": {
+                    "type": "string",
+                    "enum": ["economy", "premium_economy", "business", "first"],
+                    "default": "economy",
+                },
+            },
+            "required": ["origin", "destination", "departure_date"],
+        },
+    },
+    {
         "name": "request_ride",
         "description": (
             "Send the user a link that opens their own Ola or Uber app with a ride "
@@ -218,6 +241,37 @@ def _format_open_loops(loops: list) -> str:
     return "\n".join(lines)
 
 
+def _format_flights(offers: list) -> str:
+    if not offers:
+        return "No flights found for that search."
+    lines = []
+    for o in offers:
+        stop_label = "nonstop" if o.stops == 0 else f"{o.stops} stop(s)"
+        lines.append(
+            f"{o.airline}: {o.price} {o.currency} - departs {o.departure}, "
+            f"arrives {o.arrival} ({stop_label})"
+        )
+    return "\n".join(lines)
+
+
+def _search_flights(tool_input: dict[str, Any]) -> str:
+    from app.integrations.duffel import DuffelNotConfigured, DuffelRequestFailed, search_flights
+
+    try:
+        offers = search_flights(
+            tool_input["origin"],
+            tool_input["destination"],
+            tool_input["departure_date"],
+            tool_input.get("return_date"),
+            tool_input.get("cabin_class", "economy"),
+        )
+    except DuffelNotConfigured as exc:
+        return str(exc)
+    except DuffelRequestFailed as exc:
+        return f"Flight search failed: {exc}"
+    return _format_flights(offers)
+
+
 def _request_ride(provider, tool_input: dict[str, Any]) -> str:
     from app.integrations import ola, uber
 
@@ -288,6 +342,8 @@ def run_tool(name: str, tool_input: dict[str, Any], ctx: ToolContext) -> str:
             return provider.create_draft(
                 tool_input["to"], tool_input["subject"], tool_input["body"]
             )
+        if name == "search_flights":
+            return _search_flights(tool_input)
         if name == "request_ride":
             return _request_ride(provider, tool_input)
         if name == "web_action":
