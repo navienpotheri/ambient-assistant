@@ -240,6 +240,57 @@ def test_gmail_backfill_switches_to_incremental_after_hitting_rate_limit(db, use
     assert db.query(TimelineItem).filter(TimelineItem.kind == "email").count() == 1
 
 
+def test_gmail_backfill_commits_progress_even_if_the_followup_historyid_call_is_also_limited(
+    db, user
+):
+    """Regression test: the follow-up current_history_id() call used to run unguarded right
+    after a rate-limited backfill. If Gmail's quota was still exhausted, that call raised too -
+    and since upsert_item never commits on its own, every message ingested that round was
+    silently rolled back along with it."""
+    import json as jsonlib
+    from types import SimpleNamespace
+
+    from googleapiclient.errors import HttpError
+
+    acct = _account(db, user)
+    g = FakeGmail()
+    g.backfill_ids = ["m1", "m2"]
+    g.msgs = {
+        "m1": _msg("m1", "Sam <sam@x.co>", "me@example.com", "Hi", "hello there"),
+        "m2": _msg("m2", "Priya <p@y.co>", "me@example.com", "SOW", "need the sow"),
+    }
+
+    quota_body = jsonlib.dumps({
+        "error": {
+            "message": "Quota exceeded for quota metric 'Total Query Cost'",
+            "errors": [{"message": "Quota exceeded", "domain": "usageLimits",
+                        "reason": "rateLimitExceeded"}],
+        }
+    }).encode()
+
+    def flaky_get_message(mid):
+        if mid == "m2":
+            raise HttpError(SimpleNamespace(status=403, reason="Forbidden"), quota_body)
+        return {
+            "m1": g.msgs["m1"],
+        }[mid]
+
+    def flaky_current_history_id():
+        raise HttpError(SimpleNamespace(status=403, reason="Forbidden"), quota_body)
+
+    g.get_message = flaky_get_message
+    g.current_history_id = flaky_current_history_id
+    cal = FakeCalendar([([], "tok-1")])
+
+    result = sync_account(db, user.id, acct, gmail=g, calendar=cal)
+
+    assert result["gmail"] == 1  # ingested m1 before hitting the limit on m2
+    assert acct.sync_state.gmail_history_id is None  # will retry backfill next sweep
+    # the message ingested before hitting the limit must still have been committed
+    assert db.query(TimelineItem).filter(TimelineItem.kind == "email").count() == 1
+    assert result["calendar"] == 0  # calendar still ran despite gmail failing entirely
+
+
 def test_calendar_sync_and_cancellation(db, user):
     acct = _account(db, user)
     g = FakeGmail()

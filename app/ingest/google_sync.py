@@ -176,7 +176,20 @@ def sync_gmail(db: Session, user_id: int, account: OAuthAccount, reader) -> int:
                 "switching to incremental sync from here",
                 account.account_email, seen,
             )
-        state.gmail_history_id = reader.current_history_id()
+        try:
+            state.gmail_history_id = reader.current_history_id()
+        except HttpError as exc:
+            if not _is_rate_limited(exc):
+                raise
+            # Also rate-limited - leave history_id unset so the next sweep just retries the
+            # backfill, but critically still fall through to the commit below: everything
+            # ingested this round (upsert_item never commits on its own) must not be lost
+            # just because this one follow-up call also got quota-blocked.
+            log.warning(
+                "gmail sync for %s also rate-limited fetching current historyId - "
+                "will re-attempt backfill next sweep, but keeping %d ingested message(s)",
+                account.account_email, seen,
+            )
     else:
         try:
             ids, latest = reader.history_since(state.gmail_history_id)
@@ -185,10 +198,23 @@ def sync_gmail(db: Session, user_id: int, account: OAuthAccount, reader) -> int:
             state.gmail_history_id = None
             db.commit()
             return sync_gmail(db, user_id, account, reader)
-        for mid in ids:
-            if _ingest_message(db, user_id, reader, mid, account.account_email):
-                seen += 1
-        state.gmail_history_id = latest
+        try:
+            for mid in ids:
+                if _ingest_message(db, user_id, reader, mid, account.account_email):
+                    seen += 1
+        except HttpError as exc:
+            if not _is_rate_limited(exc):
+                raise
+            # Don't advance history_id past what we actually finished - the unprocessed
+            # tail of `ids` would otherwise be silently skipped on the next sync. Whatever
+            # got ingested this round still needs to survive via the commit below.
+            log.warning(
+                "gmail incremental sync for %s hit a rate limit mid-batch - "
+                "keeping %d ingested message(s), will retry the rest next sweep",
+                account.account_email, seen,
+            )
+        else:
+            state.gmail_history_id = latest
 
     state.last_gmail_sync_at = _now()
     db.commit()
