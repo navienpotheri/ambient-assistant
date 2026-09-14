@@ -99,6 +99,11 @@ class Settings(BaseSettings):
     # never becomes the merchant of record. See app/integrations/ignav.py.
     ignav_api_key: str = ""
 
+    # SerpApi's Google Shopping engine - general "cheapest on the web" product search
+    # across retailers, not scoped to one category. Free tier: 250 searches/month.
+    # See app/integrations/shopping.py.
+    serpapi_api_key: str = ""
+
     @property
     def google_scopes(self) -> list[str]:
         return list(GOOGLE_SCOPES)

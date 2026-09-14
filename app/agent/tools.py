@@ -247,6 +247,25 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "search_shopping",
+        "description": (
+            "Search real product prices across retailers on the web (Google Shopping), "
+            "cheapest first, with a link to each listing. Use for 'find me the cheapest X', "
+            "general product price comparison - not for flights/rides/food, which have "
+            "their own tools."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "What to search for, e.g. 'noise cancelling headphones'.",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
         "name": "request_ride",
         "description": (
             "Send the user a link that opens their own Ola or Uber app with a ride "
@@ -423,6 +442,30 @@ def _search_flights(tool_input: dict[str, Any]) -> str:
     return _format_flights(offers, top_links)
 
 
+def _format_shopping(offers: list) -> str:
+    if not offers:
+        return "No products found for that search."
+    lines = []
+    for i, o in enumerate(offers):
+        cheapest = " (cheapest)" if i == 0 else ""
+        rating = f", {o.rating}★ ({o.reviews} reviews)" if o.rating else ""
+        lines.append(f"{o.title} - {o.price} at {o.source}{cheapest}{rating}\n  {o.link}")
+    return "\n".join(lines)
+
+
+def _search_shopping(tool_input: dict[str, Any]) -> str:
+    from app.integrations.shopping import ShoppingSearchFailed, ShoppingSearchNotConfigured
+    from app.integrations.shopping import search_products
+
+    try:
+        offers = search_products(tool_input["query"])
+    except ShoppingSearchNotConfigured as exc:
+        return str(exc)
+    except ShoppingSearchFailed as exc:
+        return f"Shopping search failed: {exc}"
+    return _format_shopping(offers)
+
+
 def _request_ride(provider, tool_input: dict[str, Any]) -> str:
     from app.integrations import ola, uber
 
@@ -561,6 +604,8 @@ def run_tool(name: str, tool_input: dict[str, Any], ctx: ToolContext) -> str:
             )
         if name == "search_flights":
             return _search_flights(tool_input)
+        if name == "search_shopping":
+            return _search_shopping(tool_input)
         if name == "request_ride":
             return _request_ride(provider, tool_input)
         if name == "web_action":
