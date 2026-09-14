@@ -234,6 +234,14 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "enum": ["economy", "premium_economy", "business", "first"],
                     "default": "economy",
                 },
+                "flexible_days": {
+                    "type": "integer",
+                    "description": "Also compare this many days before and after "
+                    "departure_date (0-3) to find the actual cheapest day, not just the "
+                    "cheapest option on one fixed date. Use when the user says something "
+                    "like 'cheapest around that time' or gives date flexibility.",
+                    "default": 0,
+                },
             },
             "required": ["origin", "destination", "departure_date"],
         },
@@ -365,23 +373,46 @@ def _format_flights(offers: list, top_links: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _flex_dates(base_date: str, flexible_days: int) -> list[str]:
+    flexible_days = max(0, min(flexible_days, 3))
+    if flexible_days == 0:
+        return [base_date]
+    parsed = datetime.fromisoformat(base_date)
+    return [
+        (parsed + timedelta(days=offset)).date().isoformat()
+        for offset in range(-flexible_days, flexible_days + 1)
+    ]
+
+
 def _search_flights(tool_input: dict[str, Any]) -> str:
     from app.integrations.ignav import IgnavNotConfigured, IgnavRequestFailed
     from app.integrations.ignav import booking_links as ignav_booking_links
     from app.integrations.ignav import search_flights
 
     try:
-        offers = search_flights(
-            tool_input["origin"],
-            tool_input["destination"],
-            tool_input["departure_date"],
-            tool_input.get("return_date"),
-            tool_input.get("cabin_class", "economy"),
-        )
-    except IgnavNotConfigured as exc:
-        return str(exc)
-    except IgnavRequestFailed as exc:
-        return f"Flight search failed: {exc}"
+        dates = _flex_dates(tool_input["departure_date"], int(tool_input.get("flexible_days") or 0))
+    except ValueError:
+        dates = [tool_input["departure_date"]]
+
+    offers: list = []
+    for d in dates:
+        try:
+            offers.extend(
+                search_flights(
+                    tool_input["origin"],
+                    tool_input["destination"],
+                    d,
+                    tool_input.get("return_date"),
+                    tool_input.get("cabin_class", "economy"),
+                )
+            )
+        except IgnavNotConfigured as exc:
+            return str(exc)  # not date-dependent - no point trying the other dates
+        except IgnavRequestFailed:
+            continue  # one bad date in the comparison shouldn't sink the whole search
+
+    offers.sort(key=lambda o: float(o.price) if o.price not in (None, "?") else float("inf"))
+    offers = offers[:5]
 
     top_links: list[dict] = []
     if offers and offers[0].ignav_id:
