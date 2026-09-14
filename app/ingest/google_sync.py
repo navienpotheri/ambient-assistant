@@ -127,6 +127,19 @@ def _ingest_event(db: Session, user_id: int, e: dict) -> None:
     )
 
 
+def _is_rate_limited(exc: HttpError) -> bool:
+    if exc.resp.status == 429:
+        return True
+    if exc.resp.status != 403:
+        return False
+    reason = ""
+    try:
+        reason = (exc.error_details or [{}])[0].get("reason", "")
+    except (AttributeError, IndexError, TypeError):
+        pass
+    return exc.resp.status == 403 and ("rateLimitExceeded" in str(exc) or "rateLimitExceeded" in reason)
+
+
 def _ingest_message(db: Session, user_id: int, reader, mid: str, account_email: str) -> bool:
     """Fetch and ingest one message. Returns False (and logs) if it 404s - Gmail's history
     API can list a message that's since been permanently deleted before we fetch its body,
@@ -147,9 +160,22 @@ def sync_gmail(db: Session, user_id: int, account: OAuthAccount, reader) -> int:
 
     if not state.gmail_history_id:
         after = int((_now() - timedelta(days=settings.gmail_backfill_days)).timestamp())
-        for mid in reader.list_message_ids_since(after):
-            if _ingest_message(db, user_id, reader, mid, account.account_email):
-                seen += 1
+        try:
+            for mid in reader.list_message_ids_since(after):
+                if _ingest_message(db, user_id, reader, mid, account.account_email):
+                    seen += 1
+        except HttpError as exc:
+            if not _is_rate_limited(exc):
+                raise
+            # A big mailbox can blow through Gmail's per-minute quota mid-backfill. Stop here
+            # rather than crash the whole sync (which would also block calendar sync, since
+            # callers run them together) - and still record a history_id so the *next* sweep
+            # continues incrementally instead of re-running this same doomed full backfill.
+            log.warning(
+                "gmail backfill for %s hit a rate limit after %d message(s) - "
+                "switching to incremental sync from here",
+                account.account_email, seen,
+            )
         state.gmail_history_id = reader.current_history_id()
     else:
         try:
@@ -195,7 +221,17 @@ def sync_calendar(db: Session, user_id: int, account: OAuthAccount, reader) -> i
 
 
 def sync_account(db: Session, user_id: int, account: OAuthAccount, *, gmail, calendar) -> dict:
-    return {
-        "gmail": sync_gmail(db, user_id, account, gmail),
-        "calendar": sync_calendar(db, user_id, account, calendar),
-    }
+    """Run both syncs independently - a crash in one (e.g. Gmail hitting a quota this code
+    can't recover from) must never stop the other from running."""
+    result: dict = {}
+    try:
+        result["gmail"] = sync_gmail(db, user_id, account, gmail)
+    except Exception:
+        log.exception("gmail sync failed for %s", account.account_email)
+        result["gmail"] = None
+    try:
+        result["calendar"] = sync_calendar(db, user_id, account, calendar)
+    except Exception:
+        log.exception("calendar sync failed for %s", account.account_email)
+        result["calendar"] = None
+    return result

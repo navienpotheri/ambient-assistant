@@ -201,6 +201,45 @@ def test_gmail_backfill_excludes_vendor_marketing_mail_from_receipts(db, user):
     assert {r.external_id for r in receipts} == {"m1"}
 
 
+def test_gmail_backfill_switches_to_incremental_after_hitting_rate_limit(db, user):
+    import json as jsonlib
+    from types import SimpleNamespace
+
+    from googleapiclient.errors import HttpError
+
+    acct = _account(db, user)
+    g = FakeGmail()
+    g.backfill_ids = ["m1", "m2", "m3"]
+    g.msgs = {"m1": _msg("m1", "Sam <sam@x.co>", "me@example.com", "Hi", "hello there")}
+
+    quota_body = jsonlib.dumps({
+        "error": {
+            "message": "Quota exceeded for quota metric 'Total Query Cost'",
+            "errors": [{"message": "Quota exceeded", "domain": "usageLimits",
+                        "reason": "rateLimitExceeded"}],
+        }
+    }).encode()
+
+    real_get_message = g.get_message
+    calls = {"n": 0}
+
+    def flaky_get_message(mid):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise HttpError(SimpleNamespace(status=403, reason="Forbidden"), quota_body)
+        return real_get_message(mid)
+
+    g.get_message = flaky_get_message
+    cal = FakeCalendar([([], "tok-1")])
+
+    result = sync_account(db, user.id, acct, gmail=g, calendar=cal)
+
+    # didn't crash, and calendar still got a chance to run despite gmail hitting a quota
+    assert result["calendar"] == 0
+    assert acct.sync_state.gmail_history_id == "100"  # set so the next sweep goes incremental
+    assert db.query(TimelineItem).filter(TimelineItem.kind == "email").count() == 1
+
+
 def test_calendar_sync_and_cancellation(db, user):
     acct = _account(db, user)
     g = FakeGmail()
