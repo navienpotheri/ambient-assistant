@@ -217,9 +217,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "search_flights",
         "description": (
-            "Search real flight prices and options (one-way or round-trip), cheapest first. "
-            "Read-only - does not book anything. Use for 'find me a flight', 'what's the "
-            "best price for a flight to X'."
+            "Search real flight prices and options (one-way or round-trip), cheapest first, "
+            "with a direct booking link for the cheapest option. Read-only - does not book "
+            "anything itself. Use for 'find me a flight', 'what's the best price for a "
+            "flight to X'."
         ),
         "input_schema": {
             "type": "object",
@@ -347,7 +348,7 @@ def _format_open_loops(loops: list) -> str:
     return "\n".join(lines)
 
 
-def _format_flights(offers: list) -> str:
+def _format_flights(offers: list, top_links: list[dict]) -> str:
     if not offers:
         return "No flights found for that search."
     lines = []
@@ -358,11 +359,16 @@ def _format_flights(offers: list) -> str:
             f"{o.airline}: {o.price} {o.currency}{cheapest} - departs {o.departure}, "
             f"arrives {o.arrival} ({stop_label})"
         )
+    if top_links:
+        best = top_links[0]
+        lines.append(f"\nBook the cheapest option via {best['provider_name']}: {best['url']}")
     return "\n".join(lines)
 
 
 def _search_flights(tool_input: dict[str, Any]) -> str:
-    from app.integrations.duffel import DuffelNotConfigured, DuffelRequestFailed, search_flights
+    from app.integrations.ignav import IgnavNotConfigured, IgnavRequestFailed
+    from app.integrations.ignav import booking_links as ignav_booking_links
+    from app.integrations.ignav import search_flights
 
     try:
         offers = search_flights(
@@ -372,11 +378,18 @@ def _search_flights(tool_input: dict[str, Any]) -> str:
             tool_input.get("return_date"),
             tool_input.get("cabin_class", "economy"),
         )
-    except DuffelNotConfigured as exc:
+    except IgnavNotConfigured as exc:
         return str(exc)
-    except DuffelRequestFailed as exc:
+    except IgnavRequestFailed as exc:
         return f"Flight search failed: {exc}"
-    return _format_flights(offers)
+
+    top_links: list[dict] = []
+    if offers and offers[0].ignav_id:
+        try:
+            top_links = ignav_booking_links(offers[0].ignav_id)
+        except (IgnavNotConfigured, IgnavRequestFailed):
+            pass  # the search itself succeeded - a booking-link hiccup shouldn't hide it
+    return _format_flights(offers, top_links)
 
 
 def _request_ride(provider, tool_input: dict[str, Any]) -> str:
