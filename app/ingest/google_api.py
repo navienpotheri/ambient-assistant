@@ -12,6 +12,8 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
+from app.config import settings
+
 
 class HistoryTooOld(Exception):
     pass
@@ -173,7 +175,11 @@ class CalendarApiReader:
     def create_event(
         self, summary: str, start_iso: str, end_iso: str, location: str | None = None
     ) -> dict:
-        body: dict = {"summary": summary, "start": {"dateTime": start_iso}, "end": {"dateTime": end_iso}}
+        body: dict = {
+            "summary": summary,
+            "start": {"dateTime": start_iso, "timeZone": settings.user_timezone},
+            "end": {"dateTime": end_iso, "timeZone": settings.user_timezone},
+        }
         if location:
             body["location"] = location
         return self._svc.events().insert(calendarId="primary", body=body).execute()
@@ -191,9 +197,9 @@ class CalendarApiReader:
         if title:
             body["summary"] = title
         if start_iso:
-            body["start"] = {"dateTime": start_iso}
+            body["start"] = {"dateTime": start_iso, "timeZone": settings.user_timezone}
         if end_iso:
-            body["end"] = {"dateTime": end_iso}
+            body["end"] = {"dateTime": end_iso, "timeZone": settings.user_timezone}
         if location:
             body["location"] = location
         return (

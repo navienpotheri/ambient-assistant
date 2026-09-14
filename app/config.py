@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     nominatim_url: str = "https://nominatim.openstreetmap.org"
     nominatim_user_agent: str = "ambient-assistant/0.1 (beta)"
 
+    # IANA name, e.g. "Asia/Kolkata" - the user's own local time. Calendar writes send this
+    # to Google alongside dateTime, since a naive "2026-09-15T15:00:00" from the agent is
+    # ambiguous to Google's API without it (it 400s on "missing time zone definition").
+    user_timezone: str = "Asia/Kolkata"
+
     # Computer-use action agent.
     web_action_headless: bool = True
     web_action_max_steps: int = 18
