@@ -48,6 +48,11 @@ _LANDING_PAGE = """<!doctype html>
 <h1>{assistant_name}</h1>
 <p>An ambient assistant with real access to your Gmail and Calendar - chat, review proactive nudges, and manage connections all in one dashboard.</p>
 <a class="button" href="/oauth/google/start">Sign in with Google</a>
+<p style="margin-top:32px;font-size:13px;">
+  <a href="/privacy" style="color:#7c9cff;">Privacy Policy</a>
+  &nbsp;&middot;&nbsp;
+  <a href="/terms" style="color:#7c9cff;">Terms of Service</a>
+</p>
 </body>
 </html>"""
 

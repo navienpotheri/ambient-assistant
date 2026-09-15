@@ -13,6 +13,7 @@ from app.routes import (
     api,
     health,
     ingest,
+    legal,
     meta_whatsapp,
     mock,
     oauth,
@@ -48,6 +49,7 @@ app.include_router(slack.router)
 app.include_router(voice.router)
 app.include_router(share.router)
 app.include_router(phone_link.router)
+app.include_router(legal.router)
 app.include_router(mock.router)
 app.include_router(ingest.router)
 app.include_router(api.router)
