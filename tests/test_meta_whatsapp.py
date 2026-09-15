@@ -44,6 +44,27 @@ def test_parse_inbound_ignores_status_callbacks():
     assert meta_whatsapp.parse_inbound(payload) is None
 
 
+def test_extract_statuses_returns_the_statuses_list():
+    payload = {"entry": [{"changes": [{"value": {"statuses": [
+        {"status": "failed", "errors": [{"code": 131047, "title": "Re-engagement message"}]},
+    ]}}]}]}
+    assert meta_whatsapp.extract_statuses(payload) == [
+        {"status": "failed", "errors": [{"code": 131047, "title": "Re-engagement message"}]}
+    ]
+
+
+def test_extract_statuses_empty_for_a_message_payload():
+    payload = {
+        "entry": [{"changes": [{"value": {"messages": [{"from": "1", "type": "text"}]}}]}]
+    }
+    assert meta_whatsapp.extract_statuses(payload) == []
+
+
+def test_extract_statuses_empty_for_malformed_payload():
+    assert meta_whatsapp.extract_statuses({}) == []
+    assert meta_whatsapp.extract_statuses({"entry": []}) == []
+
+
 def test_parse_inbound_ignores_non_text():
     payload = {
         "entry": [{"changes": [{"value": {"messages": [{"from": "1", "type": "image"}]}}]}]
@@ -147,3 +168,19 @@ def test_inbound_route_schedules_location(monkeypatch):
     assert resp.status_code == 200
     assert len(bg.tasks) == 1
     assert bg.tasks[0].args == ("+919000000000", 37.7749, -122.4194, "meta_whatsapp")
+
+
+def test_inbound_route_logs_a_failed_status_and_schedules_nothing(monkeypatch, caplog):
+    from starlette.background import BackgroundTasks
+
+    payload = {"entry": [{"changes": [{"value": {"statuses": [
+        {"status": "failed", "errors": [{"code": 131047, "title": "Re-engagement message"}]},
+    ]}}]}]}
+    req = FakeRequest(json_body=payload)
+    bg = BackgroundTasks()
+    with caplog.at_level("ERROR"):
+        resp = asyncio.run(route.inbound(req, bg))
+
+    assert resp.status_code == 200
+    assert not bg.tasks
+    assert "Re-engagement message" in caplog.text

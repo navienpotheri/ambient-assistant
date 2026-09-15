@@ -72,6 +72,15 @@ def parse_inbound(payload: dict) -> tuple[str, str] | None:
     return f"+{from_digits.lstrip('+')}", body
 
 
+def extract_statuses(payload: dict) -> list[dict]:
+    """Delivery-status callbacks Meta sends for messages we sent (sent/delivered/read/failed),
+    distinct from inbound user messages. Empty list if this payload carries none."""
+    try:
+        return payload["entry"][0]["changes"][0]["value"].get("statuses", []) or []
+    except (KeyError, IndexError, TypeError):
+        return []
+
+
 def parse_inbound_location(payload: dict) -> tuple[str, float, float] | None:
     """Pull (from_e164, lat, lon) out of a Meta webhook POST body. None if not a location share."""
     msg = _first_message(payload)

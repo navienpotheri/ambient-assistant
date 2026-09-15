@@ -37,4 +37,11 @@ async def inbound(request: Request, background: BackgroundTasks) -> Response:
     if loc is not None:
         from_number, lat, lon = loc
         background.add_task(process_inbound_location, from_number, lat, lon, "meta_whatsapp")
+        return Response(status_code=200)
+
+    for statuses in meta_whatsapp.extract_statuses(payload):
+        if statuses.get("status") == "failed":
+            log.error("Meta WhatsApp delivery failed: %s", statuses.get("errors"))
+        else:
+            log.info("Meta WhatsApp status: %s", statuses)
     return Response(status_code=200)
