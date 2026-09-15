@@ -64,7 +64,7 @@ def process_inbound(from_raw: str, body: str, channel: str) -> None:
                 return
         user.last_inbound_at = datetime.now(timezone.utc)
         db.commit()
-        reply = handle_message(db, user_id=user.id, text=body)
+        reply = handle_message(db, user_id=user.id, text=body, channel=channel)
         send_on_channel(from_number, reply, channel)
     except Exception:
         log.exception("failed handling %s from %s", channel, from_raw)

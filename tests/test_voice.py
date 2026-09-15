@@ -67,7 +67,7 @@ def test_gather_rejects_an_unregistered_caller(monkeypatch, db, user):
 def test_gather_runs_agent_and_speaks_reply(monkeypatch, db, user):
     monkeypatch.setattr(voice, "valid_signature", lambda *a, **k: True)
     monkeypatch.setattr(voice, "SessionLocal", lambda: db)
-    monkeypatch.setattr(voice, "handle_message", lambda db, user_id, text: f"you said {text}")
+    monkeypatch.setattr(voice, "handle_message", lambda db, user_id, text, channel: f"you said {text}")
     req = FakeRequest({"SpeechResult": "whats on my calendar", "From": user.phone})
 
     resp = asyncio.run(voice.voice_gather(req))

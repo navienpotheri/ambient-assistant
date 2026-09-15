@@ -120,7 +120,7 @@ def test_process_inbound_onboards_an_unknown_number(monkeypatch, db):
 
 def test_process_inbound_runs_the_agent_for_a_known_number(monkeypatch, db, user):
     monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
-    monkeypatch.setattr(messaging, "handle_message", lambda db, user_id, text: f"echo:{text}")
+    monkeypatch.setattr(messaging, "handle_message", lambda db, user_id, text, channel: f"echo:{text}")
     captured = {}
     monkeypatch.setattr(
         messaging, "send_on_channel", lambda to, body, channel: captured.update(to=to, body=body)

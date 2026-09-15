@@ -98,7 +98,7 @@ async def voice_gather(request: Request) -> Response:
             # silently run the agent as some other identity.
             log.warning("voice gather from unregistered number %s", caller)
             return _twiml_reject("Sorry, this number isn't registered yet.")
-        reply = handle_message(db, user_id=user.id, text=text)
+        reply = handle_message(db, user_id=user.id, text=text, channel="voice")
     except Exception:
         log.exception("voice call agent turn failed")
         reply = "Something went wrong on my end - try again in a moment."

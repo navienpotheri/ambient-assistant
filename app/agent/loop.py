@@ -48,14 +48,30 @@ def _owner_name(db: Session, user_id: int) -> str:
     return "the user"
 
 
+def load_recent_messages(db: Session, user_id: int, limit: int = 50) -> list[Message]:
+    """Oldest-first, for a UI to render as a transcript - distinct from _load_history's
+    newest-N-reversed window, which is an internal detail of building the model's context."""
+    rows = list(
+        db.scalars(
+            select(Message)
+            .where(Message.user_id == user_id)
+            .order_by(Message.id.desc())
+            .limit(limit)
+        ).all()
+    )
+    rows.reverse()
+    return rows
+
+
 def handle_message(
     db: Session,
     *,
     user_id: int,
     text: str,
+    channel: str = "sms",
     client: anthropic.Anthropic | None = None,
 ) -> str:
-    """Run one inbound SMS through the agent loop and return the reply text."""
+    """Run one inbound message through the agent loop and return the reply text."""
     client = client or _client()
     now = datetime.now(timezone.utc)
     system = SYSTEM_PROMPT.format(
@@ -106,7 +122,7 @@ def handle_message(
 
     final_text = final_text or "Done."
 
-    db.add(Message(user_id=user_id, role="user", text=text))
-    db.add(Message(user_id=user_id, role="assistant", text=final_text))
+    db.add(Message(user_id=user_id, role="user", text=text, channel=channel))
+    db.add(Message(user_id=user_id, role="assistant", text=final_text, channel=channel))
     db.commit()
     return final_text
