@@ -18,9 +18,42 @@ from app.ingest import timeline as tlq
 from app.models import Message, Nudge, Reminder, User
 from app.proactivity.detectors import ALL_DETECTORS, meeting_prep
 from app.proactivity.policy import PolicyConfig, decide
-from app.proactivity.types import Candidate, Timeline
+from app.proactivity.types import Candidate, Timeline, first_name
 
 log = logging.getLogger(__name__)
+
+
+def _compose_draft_body(kind: str, recipient_name: str) -> str:
+    """Template body for a queued-action draft - no LLM call from inside the sweep (a
+    cron job, not a conversation turn). A real starting point the user edits before
+    sending, not a finished reply - drafts are never auto-sent, same as the chat tool."""
+    name = first_name(recipient_name) or "there"
+    if kind == "promise_made":
+        return f"Hi {name},\n\nFollowing up as promised - this is on its way shortly.\n\n"
+    return f"Hi {name},\n\nThanks for the note - I'm on this and will have it to you shortly.\n\n"
+
+
+def _take_action(db: Session, user_id: int, candidate: Candidate) -> str:
+    """Perform an actionable candidate's action (currently: draft a Gmail reply - never
+    auto-sent) and return the message informing the user what was done. Falls back to the
+    candidate's own ask-style message if the action can't be taken for any reason - a
+    queued_action must still result in *something* being sent, not silently drop."""
+    if not candidate.action or not candidate.action.get("to"):
+        return candidate.message
+
+    to = candidate.action["to"]
+    recipient_name = candidate.action.get("recipient_name") or to
+    raw_subject = (candidate.action.get("subject") or "").strip()
+    subject = raw_subject if raw_subject.lower().startswith("re:") else f"Re: {raw_subject}".strip()
+    body = _compose_draft_body(candidate.kind, recipient_name)
+
+    try:
+        from app.context.provider import TimelineProvider
+
+        return TimelineProvider(db, user_id).create_draft(to, subject, body)
+    except Exception:
+        log.exception("failed to create queued-action draft for user %s", user_id)
+        return candidate.message
 
 
 def _utcnow() -> datetime:
@@ -81,6 +114,7 @@ class SweepResult:
     now: datetime
     candidates: list[Candidate] = field(default_factory=list)
     nudges: list[str] = field(default_factory=list)
+    actions: list[str] = field(default_factory=list)
     digest_items: list[str] = field(default_factory=list)
     skipped: str | None = None
 
@@ -158,15 +192,29 @@ def run_sweep(
     for d in decisions:
         if d.disposition == "suppress":
             continue
+
+        # For queued_action on a real run, do the work now - everything downstream (the
+        # preview list, the Nudge row, the delivered text) describes what was actually
+        # done ("Drafted a reply to..."), not the original ask-style candidate.message. A
+        # dry run must never trigger the real side effect (a Gmail draft), so it previews
+        # the original message instead - it's a preview, not a commitment either way.
+        message = (
+            _take_action(db, user_id, d.candidate)
+            if d.disposition == "queued_action" and send
+            else d.candidate.message
+        )
+
         if d.disposition == "nudge":
-            result.nudges.append(d.candidate.message)
+            result.nudges.append(message)
+        elif d.disposition == "queued_action":
+            result.actions.append(message)
         else:
-            result.digest_items.append(d.candidate.message)
+            result.digest_items.append(message)
 
         if not send:
             # A dry run previews what WOULD happen; it must not write a Nudge row, since
-            # that would count toward the 24h send-rate cap and pending-digest queue on the
-            # next real sweep even though nothing was actually delivered.
+            # that would count toward the 24h send-rate cap even though nothing was
+            # actually delivered.
             continue
 
         nudge = Nudge(
@@ -174,7 +222,7 @@ def run_sweep(
             kind=d.candidate.kind,
             disposition=d.disposition,
             subject_key=d.candidate.subject_key,
-            message=d.candidate.message,
+            message=message,
             evidence=d.candidate.evidence,
             value=d.candidate.value,
             status="pending",
@@ -183,20 +231,21 @@ def run_sweep(
         db.add(nudge)
         db.flush()
 
-        if d.disposition == "nudge":
+        if d.disposition in ("nudge", "queued_action"):
             delivered = True
             if owner and owner.phone:
-                delivered = _deliver(db, owner, d.candidate.message, now)
+                delivered = _deliver(db, owner, message, now)
             if delivered:
                 nudge.status = "sent"
                 nudge.sent_at = now
 
     db.commit()
     log.info(
-        "sweep for user %s: %d candidates, %d nudged, %d held",
+        "sweep for user %s: %d candidates, %d nudged, %d actioned, %d held",
         user_id,
         len(candidates),
         len(result.nudges),
+        len(result.actions),
         len(result.digest_items),
     )
     return result

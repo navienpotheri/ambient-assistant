@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.models import Message, Nudge, Reminder, TimelineItem
+from app.models import Draft, Message, Nudge, Reminder, TimelineItem
 from app.proactivity import build_digest, run_sweep
 from app.proactivity.engine import check_due_reminders
 from app.proactivity.detectors import awaiting_reply, deadline_from_email, promise_made
@@ -101,6 +101,40 @@ def test_policy_suppresses_low_value():
     assert d[0].disposition == "suppress"
 
 
+def test_policy_takes_action_above_the_action_threshold():
+    cfg = PolicyConfig(nudge_threshold=0.75, queued_action_threshold=0.85, max_per_day=5)
+    c = Candidate(kind="promise_made", subject_key="k", message="m", value=0.9, actionable=True)
+    d = decide([c], now=NOW, sent_last_24h=0, cfg=cfg)
+    assert d[0].disposition == "queued_action"
+
+
+def test_policy_nudges_instead_of_acting_below_the_action_threshold():
+    """High enough to nudge, not high enough - or not actionable - to act on its own."""
+    cfg = PolicyConfig(nudge_threshold=0.75, queued_action_threshold=0.85, max_per_day=5)
+    actionable_but_not_confident = Candidate(
+        kind="promise_made", subject_key="k1", message="m", value=0.8, actionable=True
+    )
+    high_value_but_not_actionable = Candidate(
+        kind="awaiting_reply", subject_key="k2", message="m", value=0.9, actionable=False
+    )
+    decisions = decide(
+        [actionable_but_not_confident, high_value_but_not_actionable],
+        now=NOW, sent_last_24h=0, cfg=cfg,
+    )
+    assert [d.disposition for d in decisions] == ["nudge", "nudge"]
+
+
+def test_policy_queued_action_still_counts_against_the_daily_budget():
+    cfg = PolicyConfig(nudge_threshold=0.75, queued_action_threshold=0.85, max_per_day=1)
+    cands = [
+        Candidate(kind="promise_made", subject_key="k1", message="m", value=0.95, actionable=True),
+        Candidate(kind="promise_made", subject_key="k2", message="m", value=0.9, actionable=True),
+    ]
+    decisions = decide(cands, now=NOW, sent_last_24h=0, cfg=cfg)
+    assert decisions[0].disposition == "queued_action"
+    assert decisions[1].disposition == "digest"  # budget already spent by the first
+
+
 # ---- engine (sqlite) ----------------------------------------------------
 
 @pytest.fixture()
@@ -124,17 +158,21 @@ def synthetic(db, user):
     return user
 
 
-def test_sweep_creates_nudge_message_and_is_idempotent(db, synthetic):
+def test_sweep_creates_queued_action_and_is_idempotent(db, synthetic):
+    # The overdue, chased deck promise is high-value + actionable - it clears
+    # queued_action_threshold, so the sweep drafts the reply instead of just asking.
     r1 = run_sweep(db, synthetic.id, now=NOW)
-    assert r1.nudges, "expected at least one nudge from the overdue deck promise"
-    assert db.query(Nudge).filter(Nudge.status == "sent").count() == len(r1.nudges)
-    assert db.query(Message).filter(Message.role == "assistant").count() == len(r1.nudges)
+    assert r1.actions, "expected the overdue deck promise to become a queued action"
+    assert db.query(Nudge).filter(Nudge.status == "sent").count() == len(r1.actions)
+    assert db.query(Message).filter(Message.role == "assistant").count() == len(r1.actions)
+    assert db.query(Draft).count() == 1
+    assert "Drafted an email to sam@nw.co" in r1.actions[0]
 
     r2 = run_sweep(db, synthetic.id, now=NOW + timedelta(hours=1))
-    assert r2.nudges == [] and r2.digest_items == []  # deduped by subject_key
+    assert r2.actions == [] and r2.nudges == [] and r2.digest_items == []  # deduped by subject_key
 
 
-def test_sweep_survives_a_delivery_failure_without_marking_the_nudge_sent(db, synthetic, monkeypatch):
+def test_sweep_survives_a_delivery_failure_without_marking_the_action_sent(db, synthetic, monkeypatch):
     def _boom(*a, **k):
         raise RuntimeError("401 unauthorized")
 
@@ -142,22 +180,34 @@ def test_sweep_survives_a_delivery_failure_without_marking_the_nudge_sent(db, sy
 
     result = run_sweep(db, synthetic.id, now=NOW)
 
-    assert result.nudges, "the sweep still reports what it tried to send"
-    nudge_rows = db.query(Nudge).filter(Nudge.disposition == "nudge").all()
-    assert nudge_rows, "expected at least one nudge-disposition row"
-    assert all(n.status == "pending" for n in nudge_rows)  # not "sent" - it never delivered
+    assert result.actions, "the sweep still reports what it tried to send"
+    action_rows = db.query(Nudge).filter(Nudge.disposition == "queued_action").all()
+    assert action_rows, "expected at least one queued_action-disposition row"
+    assert all(n.status == "pending" for n in action_rows)  # not "sent" - it never delivered
     assert db.query(Message).count() == 0
 
 
-def test_dry_run_does_not_persist_nudges_or_affect_rate_limit(db, synthetic):
+def test_dry_run_does_not_persist_or_create_a_real_draft(db, synthetic):
     r1 = run_sweep(db, synthetic.id, now=NOW, send=False)
-    assert r1.nudges, "dry run should still report what it would have sent"
+    assert r1.actions, "dry run should still report what it would have sent"
     assert db.query(Nudge).count() == 0  # nothing persisted
     assert db.query(Message).count() == 0  # nothing actually delivered
+    assert db.query(Draft).count() == 0  # and no real draft left behind
 
-    # a real sweep right after should behave as if the dry run never happened
+    # a real sweep right after should behave as if the dry run never happened - same
+    # candidate acted on, though the message differs: dry run previews the original
+    # ask-style text (no side effect triggered), the real run reports what was done.
     r2 = run_sweep(db, synthetic.id, now=NOW)
-    assert r2.nudges == r1.nudges
+    assert len(r2.actions) == len(r1.actions) == 1
+    assert "Drafted an email to sam@nw.co" in r2.actions[0]
+
+
+def test_take_action_falls_back_to_the_candidate_message_without_an_action_payload(db, user):
+    from app.proactivity.engine import _take_action
+
+    c = Candidate(kind="promise_made", subject_key="k", message="ask-style fallback", value=0.9)
+    assert _take_action(db, user.id, c) == "ask-style fallback"
+    assert db.query(Draft).count() == 0
 
 
 def test_digest_bundles_held_items(db, synthetic):

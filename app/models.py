@@ -219,7 +219,7 @@ class Nudge(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     kind: Mapped[str] = mapped_column(String(40))  # detector name
-    disposition: Mapped[str] = mapped_column(String(16))  # "nudge" | "digest"
+    disposition: Mapped[str] = mapped_column(String(16))  # "nudge" | "digest" | "queued_action"
     subject_key: Mapped[str] = mapped_column(String(400), index=True)
     message: Mapped[str] = mapped_column(Text)
     evidence: Mapped[str] = mapped_column(Text, default="")

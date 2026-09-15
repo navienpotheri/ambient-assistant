@@ -51,6 +51,10 @@ class Settings(BaseSettings):
 
     # Proactivity engine.
     proactivity_max_per_day: int = 5
+    # Above this value, an *actionable* candidate (see Candidate.actionable) gets the work
+    # done - a Gmail draft created - rather than just asked about. Deliberately higher than
+    # nudge_threshold: taking a real action needs more confidence than sending a text.
+    proactivity_queued_action_threshold: float = 0.85
     proactivity_dedup_days: int = 7
     proactivity_nudge_threshold: float = 0.75
     proactivity_digest_floor: float = 0.40

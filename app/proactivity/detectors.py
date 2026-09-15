@@ -83,6 +83,9 @@ def promise_made(tl: Timeline, now: datetime) -> list[Candidate]:
                 value=value,
                 evidence=e.body.strip()[:280],
                 deadline=dl,
+                actionable=True,
+                # e.subject (not `topic`) - the original casing/prefix, for a clean "Re:" line
+                action={"to": e.recipient_email, "recipient_name": name, "subject": e.subject},
             )
         )
     return out
@@ -117,6 +120,8 @@ def deadline_from_email(tl: Timeline, now: datetime) -> list[Candidate]:
                 value=value,
                 evidence=e.body.strip()[:280],
                 deadline=dl,
+                actionable=True,
+                action={"to": e.sender_email, "recipient_name": name, "subject": e.subject},
             )
         )
     return out

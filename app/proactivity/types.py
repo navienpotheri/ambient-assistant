@@ -80,12 +80,18 @@ class Candidate:
     value: float
     evidence: str = ""
     deadline: datetime | None = None
+    # When set, this candidate maps to a concrete, safe, reversible action (currently:
+    # drafting an email reply - never auto-sent) that the engine can perform on the
+    # user's behalf at high enough value, instead of just asking about it. See
+    # app/proactivity/engine.py::_take_action and policy.py's queued_action_threshold.
+    actionable: bool = False
+    action: dict[str, str] | None = None  # {"to": email, "recipient_name": name, "subject": topic}
 
 
 @dataclass
 class Decision:
     candidate: Candidate
-    disposition: str  # "nudge" | "digest" | "suppress"
+    disposition: str  # "nudge" | "digest" | "suppress" | "queued_action"
     reason: str
 
 
