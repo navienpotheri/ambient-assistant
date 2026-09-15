@@ -6,7 +6,7 @@ introducing a templating engine - not worth it for two pages with no loops/condi
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.auth import (
@@ -71,8 +71,8 @@ _APP_PAGE = """<!doctype html>
 </html>"""
 
 
-@router.get("/", response_class=HTMLResponse)
-def landing(user: User | None = Depends(get_current_user_optional)) -> HTMLResponse | RedirectResponse:
+@router.get("/")
+def landing(user: User | None = Depends(get_current_user_optional)) -> Response:
     if user is not None:
         return RedirectResponse("/app", status_code=303)
     return HTMLResponse(_LANDING_PAGE.format(assistant_name=settings.assistant_name))
