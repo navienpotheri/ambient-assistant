@@ -134,6 +134,21 @@ def test_sweep_creates_nudge_message_and_is_idempotent(db, synthetic):
     assert r2.nudges == [] and r2.digest_items == []  # deduped by subject_key
 
 
+def test_sweep_survives_a_delivery_failure_without_marking_the_nudge_sent(db, synthetic, monkeypatch):
+    def _boom(*a, **k):
+        raise RuntimeError("401 unauthorized")
+
+    monkeypatch.setattr("app.messaging.send_on_channel", _boom)
+
+    result = run_sweep(db, synthetic.id, now=NOW)
+
+    assert result.nudges, "the sweep still reports what it tried to send"
+    nudge_rows = db.query(Nudge).filter(Nudge.disposition == "nudge").all()
+    assert nudge_rows, "expected at least one nudge-disposition row"
+    assert all(n.status == "pending" for n in nudge_rows)  # not "sent" - it never delivered
+    assert db.query(Message).count() == 0
+
+
 def test_dry_run_does_not_persist_nudges_or_affect_rate_limit(db, synthetic):
     r1 = run_sweep(db, synthetic.id, now=NOW, send=False)
     assert r1.nudges, "dry run should still report what it would have sent"
@@ -167,6 +182,27 @@ def test_check_due_reminders_delivers_and_marks_sent(db, user):
     assert row.status == "sent"
     assert row.sent_at is not None
     assert db.query(Message).filter(Message.role == "assistant").count() == 1
+
+
+def test_check_due_reminders_survives_a_delivery_failure_and_leaves_it_pending(db, user, monkeypatch):
+    """A dead channel token (e.g. an expired Meta WhatsApp token) must not crash the whole
+    sweep, and the reminder must stay pending so it retries next time - not get silently
+    marked sent and lost."""
+    def _boom(*a, **k):
+        raise RuntimeError("401 unauthorized")
+
+    monkeypatch.setattr("app.messaging.send_on_channel", _boom)
+
+    db.add(Reminder(user_id=user.id, message="Call mom", due_at=NOW - timedelta(minutes=1)))
+    db.commit()
+
+    sent = check_due_reminders(db, user.id, now=NOW)
+
+    assert sent == ["Call mom"]  # reported as "attempted this sweep", not "delivered"
+    row = db.query(Reminder).one()
+    assert row.status == "pending"  # not lost - will retry next sweep
+    assert row.sent_at is None
+    assert db.query(Message).filter(Message.role == "assistant").count() == 0
 
 
 def test_check_due_reminders_ignores_future_ones(db, user):

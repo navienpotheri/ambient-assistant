@@ -31,8 +31,14 @@ def _aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def _deliver(db: Session, owner: User, text: str, now: datetime) -> None:
-    """Send a proactive message on the primary channel and log it to history."""
+def _deliver(db: Session, owner: User, text: str, now: datetime) -> bool:
+    """Send a proactive message on the primary channel and log it to history.
+
+    Returns False (without raising) if the send itself failed - a dead channel token
+    must never crash the sweep: that would not only drop this message but also leave
+    the triggering nudge/reminder row un-marked, so it gets retried (and crashes again)
+    every subsequent sweep forever, blocking everything else in the run too.
+    """
     from app.messaging import send_on_channel  # local import - avoids a circular import
 
     channel = settings.primary_channel
@@ -43,8 +49,13 @@ def _deliver(db: Session, owner: User, text: str, now: datetime) -> None:
             # an approved template - both providers enforce this the same way. Test/
             # sandbox modes are lenient about it; production must switch to a template.
             log.warning("proactive WhatsApp send is outside the 24h window (%s)", gap)
-    send_on_channel(owner.phone, text, channel)
+    try:
+        send_on_channel(owner.phone, text, channel)
+    except Exception:
+        log.exception("proactive delivery on %s failed - will retry next sweep", channel)
+        return False
     db.add(Message(user_id=owner.id, role="assistant", text=text, channel=channel))
+    return True
 
 
 @dataclass
@@ -155,10 +166,12 @@ def run_sweep(
         db.flush()
 
         if d.disposition == "nudge":
+            delivered = True
             if owner and owner.phone:
-                _deliver(db, owner, d.candidate.message, now)
-            nudge.status = "sent"
-            nudge.sent_at = now
+                delivered = _deliver(db, owner, d.candidate.message, now)
+            if delivered:
+                nudge.status = "sent"
+                nudge.sent_at = now
 
     db.commit()
     log.info(
@@ -196,10 +209,13 @@ def check_due_reminders(
             # A dry run previews what WOULD fire; it must not mark the reminder sent, or
             # the real reminder would be silently lost the next time this actually runs.
             continue
+        delivered = True
         if owner and owner.phone:
-            _deliver(db, owner, r.message, now)
-        r.status = "sent"
-        r.sent_at = now
+            delivered = _deliver(db, owner, r.message, now)
+        if delivered:
+            r.status = "sent"
+            r.sent_at = now
+        # else: leave it pending - it'll retry (and hopefully succeed) next sweep
     db.commit()
     return sent
 
@@ -227,10 +243,12 @@ def build_digest(
     text = "\n".join(lines)
 
     owner = db.get(User, user_id)
+    delivered = True
     if send and owner and owner.phone:
-        _deliver(db, owner, text, now)
-    for n in pending:
-        n.status = "sent"
-        n.sent_at = now
+        delivered = _deliver(db, owner, text, now)
+    if send and delivered:
+        for n in pending:
+            n.status = "sent"
+            n.sent_at = now
     db.commit()
     return text
