@@ -39,7 +39,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Ambient Assistant - Phase 0", lifespan=lifespan)
+app = FastAPI(title="Caff2 - Phase 0", lifespan=lifespan)
 app.include_router(health.router)
 app.include_router(oauth.router)
 app.include_router(sms.router)

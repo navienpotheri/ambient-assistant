@@ -77,7 +77,7 @@ class Settings(BaseSettings):
     # Which channel the proactivity engine sends on: "sms" | "whatsapp" | "meta_whatsapp" | "slack".
     primary_channel: str = "sms"
 
-    assistant_name: str = "your assistant"
+    assistant_name: str = "Caff2"
 
     owner_phone: str = ""
     owner_email: str = ""

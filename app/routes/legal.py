@@ -36,12 +36,13 @@ _PRIVACY_PAGE = f"""<!doctype html>
 <p class="updated">Last updated: September 15, 2026</p>
 
 <h2>What we collect</h2>
-<p>When you sign in with Google, and depending on what you grant access to, we access: your
-Gmail (to read and, only when you ask, draft or send messages), your Google Calendar, and -
-only if you use those features - Google Docs, Sheets, Slides, and Tasks.</p>
-<p>When you connect a phone number, we store that number, and the content of messages you
-exchange with us over WhatsApp, SMS, or Slack, so the assistant can hold a conversation with
-you there.</p>
+<p>Caff2 is built around two things: your Google account and a phone number for
+WhatsApp/SMS. Both are core to how the service works, not optional extras.</p>
+<p>From Google sign-in, depending on what you grant access to: your Gmail (to read and, only
+when you ask, draft or send messages), your Google Calendar, and - only if you use those
+features - Google Docs, Sheets, Slides, and Tasks.</p>
+<p>From your phone number: the number itself, and the content of messages you exchange with
+us over WhatsApp, SMS, or Slack, so the assistant can hold a conversation with you there.</p>
 
 <h2>How we use it</h2>
 <p>Our goal is to provide intelligence at a personal level - an assistant that actually knows
@@ -104,11 +105,11 @@ _TERMS_PAGE = f"""<!doctype html>
 <p class="updated">Last updated: September 15, 2026</p>
 
 <h2>1. Acceptance of Terms</h2>
-<p>By signing in, connecting a phone number, or otherwise using Ambient Assistant ("the
+<p>By signing in, connecting a phone number, or otherwise using Caff2 ("the
 Service"), you agree to these Terms. If you don't agree, don't use the Service.</p>
 
 <h2>2. What the Service Is</h2>
-<p>Ambient Assistant is a personal AI assistant, currently in private beta, reachable over
+<p>Caff2 is a personal AI assistant, currently in private beta, reachable over
 WhatsApp, SMS, and a connected web account. It's designed to act on your behalf across a
 broad set of everyday tasks, including but not limited to: reading and drafting email,
 managing your calendar and tasks, creating documents/spreadsheets/presentations, setting
