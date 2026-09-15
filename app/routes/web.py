@@ -38,21 +38,30 @@ _LANDING_PAGE = """<!doctype html>
   body {{ font-family: -apple-system, system-ui, sans-serif; background: #0b0b0f; color: #eee;
          display: flex; flex-direction: column; align-items: center; justify-content: center;
          height: 100vh; margin: 0; padding: 24px; box-sizing: border-box; text-align: center; }}
-  a.button {{ font-size: 18px; padding: 16px 28px; border-radius: 999px; text-decoration: none;
-              background: #4f7cff; color: white; font-weight: 600; }}
-  a.button:active {{ background: #3a63e0; }}
+  button.cta {{ font-size: 18px; padding: 16px 28px; border-radius: 999px; border: none;
+              background: #4f7cff; color: white; font-weight: 600; cursor: pointer;
+              font-family: inherit; }}
+  button.cta:active {{ background: #3a63e0; }}
+  button.cta:disabled {{ background: #33334a; color: #777; cursor: not-allowed; }}
   p {{ color: #aab; max-width: 420px; }}
+  label.consent {{ display: flex; align-items: flex-start; gap: 8px; font-size: 13px;
+                    color: #aab; max-width: 340px; text-align: left; margin: 20px 0; }}
+  label.consent input {{ margin-top: 3px; flex-shrink: 0; }}
+  label.consent a {{ color: #7c9cff; }}
 </style>
 </head>
 <body>
 <h1>{assistant_name}</h1>
 <p>An ambient assistant with real access to your Gmail and Calendar - chat, review proactive nudges, and manage connections all in one dashboard.</p>
-<a class="button" href="/oauth/google/start">Sign in with Google</a>
-<p style="margin-top:32px;font-size:13px;">
-  <a href="/privacy" style="color:#7c9cff;">Privacy Policy</a>
-  &nbsp;&middot;&nbsp;
-  <a href="/terms" style="color:#7c9cff;">Terms of Service</a>
-</p>
+<form action="/oauth/google/start" method="get">
+  <label class="consent">
+    <input type="checkbox" name="agree" required>
+    <span>I agree to the <a href="/privacy" target="_blank">Privacy Policy</a> and
+    <a href="/terms" target="_blank">Terms of Service</a>, including how my Gmail and
+    Calendar data is used.</span>
+  </label>
+  <button class="cta" type="submit">Sign in with Google</button>
+</form>
 </body>
 </html>"""
 

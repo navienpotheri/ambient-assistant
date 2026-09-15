@@ -71,6 +71,11 @@ _CONFIRM_PAGE = """<!doctype html>
 <body>
 <p>Connect <strong>{phone}</strong> to your account?</p>
 <button id="link">Yes, connect it</button>
+<p style="font-size:12px;color:#888;max-width:320px;margin-top:16px;">
+  By connecting, you agree to our
+  <a href="/privacy" target="_blank" style="color:#7c9cff;">Privacy Policy</a> and
+  <a href="/terms" target="_blank" style="color:#7c9cff;">Terms of Service</a>.
+</p>
 <div id="status"></div>
 <script>
   const status = document.getElementById("status");
