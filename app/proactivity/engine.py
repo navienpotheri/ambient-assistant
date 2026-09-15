@@ -42,15 +42,33 @@ def _deliver(db: Session, owner: User, text: str, now: datetime) -> bool:
     from app.messaging import send_on_channel  # local import - avoids a circular import
 
     channel = settings.primary_channel
+    outside_window = False
     if channel in ("whatsapp", "meta_whatsapp") and owner.last_inbound_at is not None:
         gap = now - _aware(owner.last_inbound_at)
-        if gap > timedelta(hours=24):
-            # Business-initiated WhatsApp (Twilio or Meta) outside the 24h window needs
-            # an approved template - both providers enforce this the same way. Test/
-            # sandbox modes are lenient about it; production must switch to a template.
-            log.warning("proactive WhatsApp send is outside the 24h window (%s)", gap)
+        outside_window = gap > timedelta(hours=24)
+
     try:
-        send_on_channel(owner.phone, text, channel)
+        if outside_window and channel == "meta_whatsapp" and settings.whatsapp_proactive_template_name:
+            from app.integrations import meta_whatsapp
+
+            meta_whatsapp.send_template_message(
+                owner.phone,
+                settings.whatsapp_proactive_template_name,
+                settings.whatsapp_proactive_template_lang,
+                text,
+            )
+        else:
+            if outside_window:
+                # Business-initiated WhatsApp outside the 24h window needs an approved
+                # template; none is configured, so this free-form send will likely be
+                # rejected by the provider. Attempted anyway (sandbox/test numbers are
+                # lenient about it) so the failure path below still handles it cleanly.
+                log.warning(
+                    "proactive %s send is outside the 24h window (%s) and no template "
+                    "is configured - attempting free-form anyway, likely to be rejected",
+                    channel, gap,
+                )
+            send_on_channel(owner.phone, text, channel)
     except Exception:
         log.exception("proactive delivery on %s failed - will retry next sweep", channel)
         return False

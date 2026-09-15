@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     web_action_max_steps: int = 18
 
     # Proactivity engine.
-    proactivity_max_per_day: int = 3
+    proactivity_max_per_day: int = 5
     proactivity_dedup_days: int = 7
     proactivity_nudge_threshold: float = 0.75
     proactivity_digest_floor: float = 0.40
@@ -69,6 +69,13 @@ class Settings(BaseSettings):
     meta_whatsapp_phone_number_id: str = ""  # from the app's WhatsApp > API Setup page
     meta_whatsapp_verify_token: str = ""  # a string you invent; must match the webhook config
     meta_graph_version: str = "v21.0"
+
+    # A Meta-approved message template, used instead of free-form text for proactive sends
+    # once the 24h customer-service window has closed (see app/proactivity/engine.py). Empty
+    # = not configured yet; proactive sends outside the window will keep failing (and
+    # retrying every sweep) until a template is approved and its name set here.
+    whatsapp_proactive_template_name: str = ""
+    whatsapp_proactive_template_lang: str = "en"
 
     # Slack - Bot Token + Events API, same webhook-receiver shape as Meta WhatsApp.
     slack_bot_token: str = ""  # xoxb-... from OAuth & Permissions, after adding im:history/im:read

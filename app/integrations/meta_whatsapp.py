@@ -43,6 +43,34 @@ def send_message(to: str, body: str) -> None:
         resp.raise_for_status()
 
 
+def send_template_message(to: str, template_name: str, language: str, body_text: str) -> None:
+    """Send a Meta-approved template message - the only way to reach a user outside the
+    24h customer-service window (see app/proactivity/engine.py::_deliver). `body_text` fills
+    the template's single {{1}} variable; the template itself must already be approved in
+    Meta Business Manager under exactly `template_name`/`language`."""
+    if not settings.meta_whatsapp_token or not settings.meta_whatsapp_phone_number_id:
+        log.warning("Meta WhatsApp not configured; would send template to %s: %s", to, body_text)
+        return
+    url = _graph_url(f"{settings.meta_whatsapp_phone_number_id}/messages")
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": _to_e164_digits(to),
+        "type": "template",
+        "template": {
+            "name": template_name,
+            "language": {"code": language},
+            "components": [
+                {"type": "body", "parameters": [{"type": "text", "text": body_text}]}
+            ],
+        },
+    }
+    headers = {"Authorization": f"Bearer {settings.meta_whatsapp_token}"}
+    resp = httpx.post(url, json=payload, headers=headers, timeout=15.0)
+    if resp.status_code >= 400:
+        log.error("Meta WhatsApp template send failed (%s): %s", resp.status_code, resp.text[:500])
+        resp.raise_for_status()
+
+
 def verify_webhook(mode: str | None, token: str | None, challenge: str | None) -> str | None:
     """Handshake for GET /webhooks/meta-whatsapp. Returns the challenge to echo, or None."""
     if mode == "subscribe" and token and token == settings.meta_whatsapp_verify_token:

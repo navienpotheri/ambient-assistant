@@ -184,6 +184,61 @@ def test_check_due_reminders_delivers_and_marks_sent(db, user):
     assert db.query(Message).filter(Message.role == "assistant").count() == 1
 
 
+def test_delivery_uses_a_template_outside_the_24h_whatsapp_window(db, user, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "primary_channel", "meta_whatsapp")
+    monkeypatch.setattr(settings, "whatsapp_proactive_template_name", "assistant_update")
+    monkeypatch.setattr(settings, "whatsapp_proactive_template_lang", "en")
+    user.last_inbound_at = NOW - timedelta(hours=30)  # outside the 24h window
+    db.commit()
+
+    captured = {}
+    monkeypatch.setattr(
+        "app.integrations.meta_whatsapp.send_template_message",
+        lambda to, name, lang, body: captured.update(to=to, name=name, lang=lang, body=body),
+    )
+
+    db.add(Reminder(user_id=user.id, message="Call mom", due_at=NOW - timedelta(minutes=1)))
+    db.commit()
+
+    check_due_reminders(db, user.id, now=NOW)
+
+    assert captured == {
+        "to": user.phone, "name": "assistant_update", "lang": "en", "body": "Call mom",
+    }
+    assert db.query(Reminder).one().status == "sent"
+
+
+def test_delivery_stays_free_form_within_the_24h_window_even_with_a_template_configured(
+    db, user, monkeypatch
+):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "primary_channel", "meta_whatsapp")
+    monkeypatch.setattr(settings, "whatsapp_proactive_template_name", "assistant_update")
+    user.last_inbound_at = NOW - timedelta(hours=1)  # inside the 24h window
+    db.commit()
+
+    template_called = []
+    monkeypatch.setattr(
+        "app.integrations.meta_whatsapp.send_template_message",
+        lambda *a, **k: template_called.append(1),
+    )
+    sent_free_form = []
+    monkeypatch.setattr(
+        "app.messaging.send_on_channel", lambda to, body, channel: sent_free_form.append(body)
+    )
+
+    db.add(Reminder(user_id=user.id, message="Call mom", due_at=NOW - timedelta(minutes=1)))
+    db.commit()
+
+    check_due_reminders(db, user.id, now=NOW)
+
+    assert sent_free_form == ["Call mom"]
+    assert template_called == []
+
+
 def test_check_due_reminders_survives_a_delivery_failure_and_leaves_it_pending(db, user, monkeypatch):
     """A dead channel token (e.g. an expired Meta WhatsApp token) must not crash the whole
     sweep, and the reminder must stay pending so it retries next time - not get silently
