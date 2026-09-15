@@ -11,6 +11,15 @@ from app.models import User
 
 
 @pytest.fixture(autouse=True)
+def _reset_rate_limits(monkeypatch):
+    """The rate limiter's hit counter is a module-level dict, shared across every test in
+    the session - reset it per-test so one test's calls never count against another's."""
+    from app import ratelimit
+
+    monkeypatch.setattr(ratelimit, "_hits", {})
+
+
+@pytest.fixture(autouse=True)
 def _no_real_sends(monkeypatch):
     """Never let a test hit a real Twilio/Meta API, even if the dev's own .env has live creds."""
     for attr in (

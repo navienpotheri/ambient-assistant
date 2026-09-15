@@ -14,11 +14,18 @@ from app.ingest.location import record_ping
 from app.integrations.twilio_client import send_message as twilio_send_message
 from app.integrations.twilio_client import valid_signature
 from app.phone_link import create_link_token
+from app.ratelimit import allow
 from app.users import get_or_create_owner, user_for_phone
 
 log = logging.getLogger(__name__)
 
 TWIML_ACK = "<?xml version='1.0' encoding='UTF-8'?><Response></Response>"
+
+# Caps a single sender's agent-loop calls (the expensive part - live Anthropic + Google
+# API requests per turn), not conversation pace in general.
+MESSAGE_RATE_LIMIT = 10
+MESSAGE_RATE_WINDOW_S = 60
+RATE_LIMIT_MESSAGE = "You're sending messages faster than I can keep up - give me a minute and try again."
 
 ONBOARDING_MESSAGE = (
     "Thanks for reaching out - this number isn't linked to an account yet. "
@@ -62,6 +69,10 @@ def process_inbound(from_raw: str, body: str, channel: str) -> None:
                 link = f"{settings.public_base_url}/link-phone?token={token}"
                 send_on_channel(from_number, ONBOARDING_MESSAGE.format(link=link), channel)
                 return
+        if not allow(f"{channel}:{from_number}", max_calls=MESSAGE_RATE_LIMIT, window_s=MESSAGE_RATE_WINDOW_S):
+            log.warning("rate limit hit for %s on %s", from_number, channel)
+            send_on_channel(from_number, RATE_LIMIT_MESSAGE, channel)
+            return
         user.last_inbound_at = datetime.now(timezone.utc)
         db.commit()
         reply = handle_message(db, user_id=user.id, text=body, channel=channel)

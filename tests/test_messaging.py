@@ -138,6 +138,22 @@ def test_process_inbound_runs_the_agent_for_a_known_number(monkeypatch, db, user
     assert captured == {"to": user.phone, "body": "echo:hello"}
 
 
+def test_process_inbound_rate_limits_a_single_sender(monkeypatch, db, user):
+    monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
+    monkeypatch.setattr(messaging, "handle_message", lambda db, user_id, text, channel: "ok")
+    monkeypatch.setattr(messaging, "MESSAGE_RATE_LIMIT", 2)
+    sent = []
+    monkeypatch.setattr(
+        messaging, "send_on_channel", lambda to, body, channel: sent.append(body)
+    )
+
+    messaging.process_inbound(user.phone, "one", "sms")
+    messaging.process_inbound(user.phone, "two", "sms")
+    messaging.process_inbound(user.phone, "three", "sms")
+
+    assert sent == ["ok", "ok", messaging.RATE_LIMIT_MESSAGE]
+
+
 def test_process_inbound_location_ignores_an_unknown_number(monkeypatch, db):
     monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
     called = []

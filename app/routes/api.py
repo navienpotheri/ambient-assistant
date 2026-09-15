@@ -18,6 +18,12 @@ from app.integrations.google_oauth import accounts_for_user
 from app.models import Reminder, User
 from app.phone_link import link_phone_to_user
 from app.proactivity.queries import dismiss_nudge, list_pending_nudges, list_pending_reminders
+from app.ratelimit import allow
+
+# Same cap and window as app/messaging.py's inbound-message limit - this endpoint drives
+# the same expensive agent-loop path, just from the dashboard instead of a text channel.
+CHAT_RATE_LIMIT = 10
+CHAT_RATE_WINDOW_S = 60
 
 router = APIRouter(prefix="/api")
 
@@ -36,6 +42,8 @@ class ChatSendResponse(BaseModel):
 def send_chat_message(
     body: ChatSendRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> ChatSendResponse:
+    if not allow(f"web:{user.id}", max_calls=CHAT_RATE_LIMIT, window_s=CHAT_RATE_WINDOW_S):
+        raise HTTPException(status_code=429, detail="Too many messages - please slow down.")
     # Plain def, not async def - handle_message makes a synchronous Anthropic API call
     # (and possibly a Google token refresh); FastAPI runs this in a threadpool so it
     # doesn't block the event loop.

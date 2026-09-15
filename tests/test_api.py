@@ -106,6 +106,21 @@ def test_get_connections_empty_when_none_connected(db, user):
 
 # ---- chat -------------------------------------------------------------
 
+def test_send_chat_message_rate_limits_a_single_user(db, user, monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(api, "handle_message", lambda db, *, user_id, text, channel: "ok")
+    monkeypatch.setattr(api, "CHAT_RATE_LIMIT", 2)
+
+    api.send_chat_message(api.ChatSendRequest(text="one"), user, db)
+    api.send_chat_message(api.ChatSendRequest(text="two"), user, db)
+
+    with pytest.raises(HTTPException) as exc:
+        api.send_chat_message(api.ChatSendRequest(text="three"), user, db)
+    assert exc.value.status_code == 429
+
+
 def test_send_chat_message_calls_handle_message_with_web_channel(db, user, monkeypatch):
     captured = {}
 
