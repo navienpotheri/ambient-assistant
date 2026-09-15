@@ -15,3 +15,7 @@ __pycache__/
 # that embed secrets typed during a session (e.g. a one-off DB tunnel URL); never commit it.
 .claude/settings.local.json
 .claude/scheduled_tasks.lock
+
+# scripts/backup_db.py output - contains real user data (Gmail-derived timeline, hashed
+# session tokens, etc.), never belongs in git.
+backups/
