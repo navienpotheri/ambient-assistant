@@ -16,8 +16,14 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    phone: Mapped[str] = mapped_column(String(32), unique=True, index=True)
-    email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    # Nullable: a web-only signup (Google sign-in, no messaging channel linked yet) has no
+    # phone. Postgres unique indexes allow multiple NULLs, so this is safe alongside phone-only
+    # legacy rows.
+    phone: Mapped[str | None] = mapped_column(String(32), unique=True, index=True, nullable=True)
+    email: Mapped[str | None] = mapped_column(String(320), index=True, nullable=True)
+    # Google's stable subject claim - unlike email, it never changes hands or gets reused,
+    # so it's the reliable key for "is this the same person logging in again".
+    google_sub: Mapped[str | None] = mapped_column(String(255), unique=True, index=True, nullable=True)
     last_inbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -25,6 +31,9 @@ class User(Base):
         back_populates="user", cascade="all, delete-orphan"
     )
     messages: Mapped[list[Message]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    sessions: Mapped[list[UserSession]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
 
@@ -218,3 +227,20 @@ class Nudge(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | sent | dismissed
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UserSession(Base):
+    """A logged-in web session. Revocation is just deleting the row - no JWT/blocklist needed."""
+
+    __tablename__ = "user_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # SHA-256 hex of the raw cookie token, never the token itself - a DB read/leak shouldn't
+    # hand out a live session.
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    user: Mapped[User] = relationship(back_populates="sessions")

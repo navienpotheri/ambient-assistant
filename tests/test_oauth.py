@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+from starlette.background import BackgroundTasks
+
+from app import auth
+from app.models import OAuthAccount, UserSession
+from app.routes import oauth
+
+
+class _FakeUrl:
+    def __init__(self, query: str = "code=abc&state=xyz"):
+        self.query = query
+
+
+class _FakeRequest:
+    def __init__(self, cookies: dict | None = None, query_params: dict | None = None):
+        self.cookies = cookies or {}
+        self.query_params = query_params or {"state": "xyz"}
+        self.url = _FakeUrl()
+
+
+class _FakeCreds:
+    def __init__(self, id_token_value="fake-id-token"):
+        self.token = "access-token"
+        self.refresh_token = "refresh-token"
+        self.expiry = None
+        self.scopes = ["openid", "email"]
+        self.id_token = id_token_value
+
+
+class _FakeFlow:
+    def __init__(self, creds):
+        self.credentials = creds
+
+    def fetch_token(self, authorization_response):
+        pass
+
+
+def _patch_flow(monkeypatch, creds):
+    monkeypatch.setattr(oauth, "build_flow", lambda: _FakeFlow(creds))
+    monkeypatch.setattr(oauth, "_pop_verifier", lambda state: None)
+
+
+def test_login_mode_creates_a_new_user_and_session_cookie(monkeypatch, db):
+    _patch_flow(monkeypatch, _FakeCreds())
+    monkeypatch.setattr(
+        oauth.id_token, "verify_oauth2_token",
+        lambda *a, **k: {"email": "new@example.com", "sub": "sub-1"},
+    )
+
+    req = _FakeRequest()
+    resp = oauth.callback(req, BackgroundTasks(), db)
+
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/app"
+    set_cookie_header = resp.headers.get("set-cookie", "")
+    assert auth.SESSION_COOKIE_NAME in set_cookie_header
+
+    account = db.query(OAuthAccount).filter(OAuthAccount.account_email == "new@example.com").one()
+    assert account.user.google_sub == "sub-1"
+    assert db.query(UserSession).count() == 1
+
+
+def test_connect_mode_attaches_a_second_account_without_a_new_session(monkeypatch, db, user):
+    token = auth.create_session(db, user)
+    _patch_flow(monkeypatch, _FakeCreds())
+    monkeypatch.setattr(
+        oauth.id_token, "verify_oauth2_token",
+        lambda *a, **k: {"email": "second@example.com", "sub": "irrelevant-in-connect-mode"},
+    )
+
+    req = _FakeRequest(cookies={auth.SESSION_COOKIE_NAME: token})
+    resp = oauth.callback(req, BackgroundTasks(), db)
+
+    assert resp.status_code == 303
+    assert "set-cookie" not in {k.lower() for k in resp.headers.keys()}
+    account = db.query(OAuthAccount).filter(OAuthAccount.account_email == "second@example.com").one()
+    assert account.user_id == user.id
+    assert db.query(UserSession).count() == 1  # no new session issued
+
+
+def test_login_mode_rejects_when_identity_cannot_be_verified(monkeypatch, db):
+    _patch_flow(monkeypatch, _FakeCreds())
+
+    def _raise(*a, **k):
+        raise ValueError("bad id_token")
+
+    monkeypatch.setattr(oauth.id_token, "verify_oauth2_token", _raise)
+
+    req = _FakeRequest()
+    try:
+        oauth.callback(req, BackgroundTasks(), db)
+        assert False, "expected an HTTPException"
+    except Exception as exc:
+        assert getattr(exc, "status_code", None) == 400
+
+    assert db.query(UserSession).count() == 0

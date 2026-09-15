@@ -13,11 +13,17 @@ from app.db import SessionLocal
 from app.ingest.location import record_ping
 from app.integrations.twilio_client import send_message as twilio_send_message
 from app.integrations.twilio_client import valid_signature
-from app.users import get_or_create_owner
+from app.users import get_or_create_owner, user_for_phone
 
 log = logging.getLogger(__name__)
 
 TWIML_ACK = "<?xml version='1.0' encoding='UTF-8'?><Response></Response>"
+
+ONBOARDING_MESSAGE = (
+    "Thanks for reaching out - this number isn't linked to an account yet. "
+    "Phone/WhatsApp sign-up is coming soon; for now, sign in at "
+    "{base_url} with Google to use the web assistant."
+)
 
 
 def _bare(number: str) -> str:
@@ -43,16 +49,22 @@ def process_inbound(from_raw: str, body: str, channel: str) -> None:
     from_number = _bare(from_raw)
     db = SessionLocal()
     try:
-        owner = get_or_create_owner(db)
         # Slack is single-tenant (one workspace, installed by the owner) - a stranger can't
         # DM this bot the way anyone could text WhatsApp's public number, so there's no
         # phone number to match against.
-        if channel != "slack" and from_number != _bare(owner.phone):
-            log.warning("ignoring %s from unknown number %s", channel, from_number)
-            return
-        owner.last_inbound_at = datetime.now(timezone.utc)
+        if channel == "slack":
+            user = get_or_create_owner(db)
+        else:
+            user = user_for_phone(db, from_number)
+            if user is None:
+                log.info("unknown %s number %s - sending onboarding reply", channel, from_number)
+                send_on_channel(
+                    from_number, ONBOARDING_MESSAGE.format(base_url=settings.public_base_url), channel
+                )
+                return
+        user.last_inbound_at = datetime.now(timezone.utc)
         db.commit()
-        reply = handle_message(db, user_id=owner.id, text=body)
+        reply = handle_message(db, user_id=user.id, text=body)
         send_on_channel(from_number, reply, channel)
     except Exception:
         log.exception("failed handling %s from %s", channel, from_raw)
@@ -68,11 +80,11 @@ def process_inbound_location(from_raw: str, lat: float, lon: float, channel: str
     from_number = _bare(from_raw)
     db = SessionLocal()
     try:
-        owner = get_or_create_owner(db)
-        if from_number != _bare(owner.phone):
+        user = user_for_phone(db, from_number)
+        if user is None:
             log.warning("ignoring %s location from unknown number %s", channel, from_number)
             return
-        ping = record_ping(db, owner.id, lat=lat, lon=lon, source=channel)
+        ping = record_ping(db, user.id, lat=lat, lon=lon, source=channel)
         where = ping.place or f"{lat:.4f}, {lon:.4f}"
         send_on_channel(from_number, f"Got it - noted you're near {where}.", channel)
     except Exception:

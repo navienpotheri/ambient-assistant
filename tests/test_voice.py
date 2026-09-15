@@ -23,23 +23,21 @@ def test_incoming_rejects_bad_signature(monkeypatch):
     assert resp.status_code == 403
 
 
-def test_incoming_rejects_unknown_caller(monkeypatch, db):
+def test_incoming_rejects_unknown_caller(monkeypatch, db, user):
     monkeypatch.setattr(voice, "valid_signature", lambda *a, **k: True)
     monkeypatch.setattr(voice, "SessionLocal", lambda: db)
-    monkeypatch.setattr(voice.settings, "owner_phone", "+15550001111")
-    req = FakeRequest({"From": "+19998887777"})
+    req = FakeRequest({"From": "+19998887777"})  # doesn't match the `user` fixture's phone
 
     resp = asyncio.run(voice.voice_incoming(req))
 
-    assert b"isn't available to you" in resp.body
+    assert b"isn't registered yet" in resp.body
 
 
-def test_incoming_greets_owner(monkeypatch, db):
+def test_incoming_greets_a_registered_caller(monkeypatch, db, user):
     monkeypatch.setattr(voice, "valid_signature", lambda *a, **k: True)
     monkeypatch.setattr(voice, "SessionLocal", lambda: db)
-    monkeypatch.setattr(voice.settings, "owner_phone", "+15550001111")
     monkeypatch.setattr(voice.settings, "assistant_name", "Nova")
-    req = FakeRequest({"From": "+15550001111"})
+    req = FakeRequest({"From": user.phone})
 
     resp = asyncio.run(voice.voice_incoming(req))
 
@@ -56,28 +54,36 @@ def test_gather_reprompts_on_empty_speech(monkeypatch):
     assert b"didn" in resp.body  # "didn't catch that"
 
 
-def test_gather_runs_agent_and_speaks_reply(monkeypatch, db):
+def test_gather_rejects_an_unregistered_caller(monkeypatch, db, user):
     monkeypatch.setattr(voice, "valid_signature", lambda *a, **k: True)
     monkeypatch.setattr(voice, "SessionLocal", lambda: db)
-    monkeypatch.setattr(voice.settings, "owner_phone", "+15550001111")
+    req = FakeRequest({"SpeechResult": "hello", "From": "+19998887777"})
+
+    resp = asyncio.run(voice.voice_gather(req))
+
+    assert b"isn't registered yet" in resp.body
+
+
+def test_gather_runs_agent_and_speaks_reply(monkeypatch, db, user):
+    monkeypatch.setattr(voice, "valid_signature", lambda *a, **k: True)
+    monkeypatch.setattr(voice, "SessionLocal", lambda: db)
     monkeypatch.setattr(voice, "handle_message", lambda db, user_id, text: f"you said {text}")
-    req = FakeRequest({"SpeechResult": "whats on my calendar"})
+    req = FakeRequest({"SpeechResult": "whats on my calendar", "From": user.phone})
 
     resp = asyncio.run(voice.voice_gather(req))
 
     assert b"you said whats on my calendar" in resp.body
 
 
-def test_gather_handles_agent_failure_gracefully(monkeypatch, db):
+def test_gather_handles_agent_failure_gracefully(monkeypatch, db, user):
     monkeypatch.setattr(voice, "valid_signature", lambda *a, **k: True)
     monkeypatch.setattr(voice, "SessionLocal", lambda: db)
-    monkeypatch.setattr(voice.settings, "owner_phone", "+15550001111")
 
     def _boom(*a, **k):
         raise RuntimeError("agent exploded")
 
     monkeypatch.setattr(voice, "handle_message", _boom)
-    req = FakeRequest({"SpeechResult": "hello"})
+    req = FakeRequest({"SpeechResult": "hello", "From": user.phone})
 
     resp = asyncio.run(voice.voice_gather(req))
 

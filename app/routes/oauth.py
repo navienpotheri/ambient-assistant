@@ -3,17 +3,23 @@ from __future__ import annotations
 import logging
 import time
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
 from sqlalchemy.orm import Session
 
+from app.auth import (
+    SESSION_COOKIE_NAME,
+    create_session,
+    get_session_user,
+    resolve_or_create_user_by_google,
+    set_session_cookie,
+)
 from app.config import settings
 from app.db import SessionLocal, get_db
 from app.integrations.google_oauth import build_flow, save_credentials
 from app.ingest.run import sync_one_account
-from app.users import get_or_create_owner
 
 router = APIRouter(prefix="/oauth/google")
 log = logging.getLogger(__name__)
@@ -69,7 +75,7 @@ def _initial_sync(account_id: int) -> None:
 @router.get("/callback")
 def callback(
     request: Request, background: BackgroundTasks, db: Session = Depends(get_db)
-) -> HTMLResponse:
+) -> Response:
     if err := request.query_params.get("error"):
         raise HTTPException(400, f"Google returned: {err}")
 
@@ -81,23 +87,34 @@ def callback(
     flow.fetch_token(authorization_response=authorization_response)
     creds = flow.credentials
 
-    account_email = ""
+    account_email, google_sub = "", None
     if creds.id_token:
         try:
             info = id_token.verify_oauth2_token(
                 creds.id_token, google_requests.Request(), settings.google_client_id
             )
             account_email = info.get("email", "")
+            google_sub = info.get("sub")
         except ValueError:
             log.warning("could not verify id_token; account_email left blank")
 
-    user = get_or_create_owner(db)
+    # Already logged in: this is "connect another Google account", not a fresh sign-in -
+    # attach it to the current session's user rather than resolving/creating a new identity.
+    current_user = get_session_user(db, request.cookies.get(SESSION_COOKIE_NAME))
+    new_session_token: str | None = None
+    if current_user is not None:
+        user = current_user
+    else:
+        if not google_sub:
+            raise HTTPException(400, "couldn't verify your Google identity - please try again")
+        user = resolve_or_create_user_by_google(db, google_sub=google_sub, email=account_email)
+        new_session_token = create_session(db, user)
+
     account = save_credentials(db, user.id, creds, account_email)
     log.info("google connected: %s (account %s)", account_email or "?", account.id)
     background.add_task(_initial_sync, account.id)
 
-    return HTMLResponse(
-        f"<p>Connected {account_email or 'your Google account'}. Syncing your last "
-        f"{settings.gmail_backfill_days} days now &mdash; close this tab and text your assistant.</p>"
-        "<p>Connect another account: <a href='/oauth/google/start'>/oauth/google/start</a></p>"
-    )
+    response = RedirectResponse("/app", status_code=303)
+    if new_session_token:
+        set_session_cookie(response, new_session_token)
+    return response

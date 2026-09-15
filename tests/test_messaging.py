@@ -103,3 +103,39 @@ def test_send_on_channel_dispatches_to_twilio(monkeypatch):
     )
     msg_mod.send_on_channel("+15550001111", "hey", "sms")
     assert captured == {"to": "+15550001111", "body": "hey", "channel": "sms"}
+
+
+def test_process_inbound_onboards_an_unknown_number(monkeypatch, db):
+    monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
+    captured = {}
+    monkeypatch.setattr(
+        messaging, "send_on_channel", lambda to, body, channel: captured.update(to=to, body=body)
+    )
+
+    messaging.process_inbound("+19998887777", "hi", "sms")
+
+    assert captured["to"] == "+19998887777"
+    assert "isn't linked to an account yet" in captured["body"]
+
+
+def test_process_inbound_runs_the_agent_for_a_known_number(monkeypatch, db, user):
+    monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
+    monkeypatch.setattr(messaging, "handle_message", lambda db, user_id, text: f"echo:{text}")
+    captured = {}
+    monkeypatch.setattr(
+        messaging, "send_on_channel", lambda to, body, channel: captured.update(to=to, body=body)
+    )
+
+    messaging.process_inbound(user.phone, "hello", "sms")
+
+    assert captured == {"to": user.phone, "body": "echo:hello"}
+
+
+def test_process_inbound_location_ignores_an_unknown_number(monkeypatch, db):
+    monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
+    called = []
+    monkeypatch.setattr(messaging, "send_on_channel", lambda *a, **k: called.append(a))
+
+    messaging.process_inbound_location("+19998887777", 12.9, 77.6, "meta_whatsapp")
+
+    assert called == []

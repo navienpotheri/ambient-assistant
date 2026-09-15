@@ -7,7 +7,19 @@ from fastapi import FastAPI
 
 from app import models  # noqa: F401  - register mappers before create_all
 from app.db import Base, engine
-from app.routes import health, ingest, meta_whatsapp, mock, oauth, share, slack, sms, voice, whatsapp
+from app.routes import (
+    health,
+    ingest,
+    meta_whatsapp,
+    mock,
+    oauth,
+    share,
+    slack,
+    sms,
+    voice,
+    web,
+    whatsapp,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -33,3 +45,4 @@ app.include_router(voice.router)
 app.include_router(share.router)
 app.include_router(mock.router)
 app.include_router(ingest.router)
+app.include_router(web.router)

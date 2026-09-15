@@ -17,7 +17,7 @@ from app.agent.loop import handle_message
 from app.config import settings
 from app.db import SessionLocal
 from app.integrations.twilio_client import valid_signature
-from app.users import get_or_create_owner
+from app.users import user_for_phone
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -65,10 +65,13 @@ async def voice_incoming(request: Request) -> Response:
     caller = form.get("From", "").strip()
     db = SessionLocal()
     try:
-        owner = get_or_create_owner(db)
-        if caller != owner.phone.strip():
-            log.warning("rejected voice call from unknown number %s", caller)
-            return _twiml_reject("Sorry, this line isn't available to you.")
+        user = user_for_phone(db, caller)
+        if user is None:
+            log.warning("rejected voice call from unregistered number %s", caller)
+            return _twiml_reject(
+                f"Sorry, this number isn't registered yet. Sign in at "
+                f"{settings.public_base_url} with Google to set up your assistant."
+            )
     finally:
         db.close()
 
@@ -85,10 +88,17 @@ async def voice_gather(request: Request) -> Response:
     if not text:
         return _twiml_gather("Sorry, I didn't catch that - could you say it again?")
 
+    caller = form.get("From", "").strip()
     db = SessionLocal()
     try:
-        owner = get_or_create_owner(db)
-        reply = handle_message(db, user_id=owner.id, text=text)
+        user = user_for_phone(db, caller)
+        if user is None:
+            # Shouldn't normally happen - this leg only follows a successful voice_incoming
+            # gate - but don't trust that blindly; a mismatched/missing caller here must not
+            # silently run the agent as some other identity.
+            log.warning("voice gather from unregistered number %s", caller)
+            return _twiml_reject("Sorry, this number isn't registered yet.")
+        reply = handle_message(db, user_id=user.id, text=text)
     except Exception:
         log.exception("voice call agent turn failed")
         reply = "Something went wrong on my end - try again in a moment."

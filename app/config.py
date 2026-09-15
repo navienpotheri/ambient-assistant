@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     app_env: str = "dev"
     public_base_url: str = "http://localhost:8000"
     database_url: str = "postgresql+psycopg://assistant:assistant@localhost:5432/assistant"
+    session_ttl_days: int = 30
 
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-sonnet-5"
