@@ -15,6 +15,7 @@ from app.agent.loop import handle_message, load_recent_messages
 from app.auth import get_current_user
 from app.db import get_db
 from app.integrations.google_oauth import accounts_for_user
+from app.integrations.slack import installs_for_user as slack_installs_for_user
 from app.models import Reminder, User
 from app.phone_link import link_phone_to_user
 from app.proactivity.queries import dismiss_nudge, list_pending_nudges, list_pending_reminders
@@ -152,9 +153,15 @@ def get_connections(user: User = Depends(get_current_user), db: Session = Depend
             "last_calendar_sync_at": sync.last_calendar_sync_at.isoformat()
             if sync and sync.last_calendar_sync_at else None,
         })
-    return {
-        "connections": google_accounts + [{"provider": "slack", "status": "coming_soon"}],
-    }
+    slack_accounts = [
+        {
+            "provider": "slack",
+            "team_id": install.team_id,
+            "team_name": install.team_name,
+        }
+        for install in slack_installs_for_user(db, user.id)
+    ]
+    return {"connections": google_accounts + slack_accounts}
 
 
 @router.get("/me")

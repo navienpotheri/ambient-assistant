@@ -77,9 +77,15 @@ class Settings(BaseSettings):
     whatsapp_proactive_template_name: str = ""
     whatsapp_proactive_template_lang: str = "en"
 
-    # Slack - Bot Token + Events API, same webhook-receiver shape as Meta WhatsApp.
+    # Slack - Events API webhook shape matches Meta WhatsApp's. Per-workspace install (see
+    # app/routes/slack_oauth.py) - slack_bot_token below is a fallback for the pre-multi-
+    # tenant single-workspace deployment; new connects go through OAuth and store their own
+    # bot token in the slack_installs table instead.
     slack_bot_token: str = ""  # xoxb-... from OAuth & Permissions, after adding im:history/im:read
-    slack_signing_secret: str = ""  # from Basic Information > App Credentials
+    slack_signing_secret: str = ""  # from Basic Information > App Credentials - one per Slack App
+    slack_client_id: str = ""  # from Basic Information > App Credentials
+    slack_client_secret: str = ""
+    slack_redirect_uri: str = "http://localhost:8000/oauth/slack/callback"
 
     # Which channel the proactivity engine sends on: "sms" | "whatsapp" | "meta_whatsapp" | "slack".
     primary_channel: str = "sms"

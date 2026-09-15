@@ -5,7 +5,7 @@ import logging
 from fastapi import APIRouter, BackgroundTasks, Request, Response
 
 from app.integrations import slack
-from app.messaging import process_inbound
+from app.messaging import process_inbound_slack
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -29,6 +29,6 @@ async def inbound(request: Request, background: BackgroundTasks) -> Response:
 
     parsed = slack.parse_inbound(payload)
     if parsed is not None:
-        channel, text = parsed
-        background.add_task(process_inbound, channel, text, "slack")
+        team_id, channel, text = parsed
+        background.add_task(process_inbound_slack, team_id, channel, text)
     return Response(status_code=200)

@@ -81,10 +81,15 @@ def test_get_reminders_excludes_sent(db, user):
 
 # ---- connections ------------------------------------------------------------
 
-def test_get_connections_lists_google_account_and_slack_placeholder(db, user):
+def test_get_connections_lists_google_and_slack_accounts(db, user):
+    from app.models import SlackInstall
+
     db.add(OAuthAccount(
         user_id=user.id, provider="google", account_email="me@example.com",
         access_token="a", refresh_token="r", scopes="gmail.readonly calendar.events",
+    ))
+    db.add(SlackInstall(
+        user_id=user.id, team_id="T1", team_name="Acme Corp", bot_token="xoxb-test",
     ))
     db.commit()
 
@@ -96,12 +101,13 @@ def test_get_connections_lists_google_account_and_slack_placeholder(db, user):
     assert google["account_email"] == "me@example.com"
     assert google["scopes"] == ["gmail.readonly", "calendar.events"]
     slack = next(c for c in result["connections"] if c["provider"] == "slack")
-    assert slack["status"] == "coming_soon"
+    assert slack["team_name"] == "Acme Corp"
+    assert slack["team_id"] == "T1"
 
 
 def test_get_connections_empty_when_none_connected(db, user):
     result = api.get_connections(user, db)
-    assert result["connections"] == [{"provider": "slack", "status": "coming_soon"}]
+    assert result["connections"] == []
 
 
 # ---- chat -------------------------------------------------------------

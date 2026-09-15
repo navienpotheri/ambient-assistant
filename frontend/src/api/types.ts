@@ -35,7 +35,8 @@ export interface GoogleConnection {
 
 export interface SlackConnection {
   provider: 'slack'
-  status: 'coming_soon'
+  team_id: string
+  team_name: string
 }
 
 export type Connection = GoogleConnection | SlackConnection

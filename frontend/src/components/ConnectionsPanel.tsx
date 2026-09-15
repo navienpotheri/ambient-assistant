@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { Connection } from '../api/types'
 import { ConnectionCard } from './ConnectionCard'
-import { SlackComingSoon } from './SlackComingSoon'
+import { SlackConnectionCard } from './SlackConnectionCard'
 
 export function ConnectionsPanel() {
   const [connections, setConnections] = useState<Connection[]>([])
@@ -22,6 +22,9 @@ export function ConnectionsPanel() {
   const googleAccounts = connections.filter(
     (c): c is Extract<Connection, { provider: 'google' }> => c.provider === 'google',
   )
+  const slackAccounts = connections.filter(
+    (c): c is Extract<Connection, { provider: 'slack' }> => c.provider === 'slack',
+  )
 
   return (
     <section className="panel connections-panel">
@@ -33,7 +36,12 @@ export function ConnectionsPanel() {
       <a className="connections-panel__connect" href="/oauth/google/start">
         + Connect another Google account
       </a>
-      <SlackComingSoon />
+      {slackAccounts.map((c) => (
+        <SlackConnectionCard key={c.team_id} connection={c} />
+      ))}
+      <a className="connections-panel__connect" href="/oauth/slack/start">
+        + Connect Slack
+      </a>
     </section>
   )
 }

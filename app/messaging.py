@@ -13,9 +13,10 @@ from app.db import SessionLocal
 from app.ingest.location import record_ping
 from app.integrations.twilio_client import send_message as twilio_send_message
 from app.integrations.twilio_client import valid_signature
+from app.models import User
 from app.phone_link import create_link_token
 from app.ratelimit import allow
-from app.users import get_or_create_owner, user_for_phone
+from app.users import user_for_phone
 
 log = logging.getLogger(__name__)
 
@@ -52,23 +53,20 @@ def send_on_channel(to: str, body: str, channel: str) -> None:
 
 
 def process_inbound(from_raw: str, body: str, channel: str) -> None:
-    """Background task: runs the agent loop and replies on the same channel."""
+    """Background task: runs the agent loop and replies on the same channel. Phone-based
+    channels only (sms/whatsapp/meta_whatsapp) - Slack has its own process_inbound_slack,
+    since a Slack DM's identity (team_id) and reply target (channel id) aren't the same
+    single value the way a phone number is for these channels."""
     from_number = _bare(from_raw)
     db = SessionLocal()
     try:
-        # Slack is single-tenant (one workspace, installed by the owner) - a stranger can't
-        # DM this bot the way anyone could text WhatsApp's public number, so there's no
-        # phone number to match against.
-        if channel == "slack":
-            user = get_or_create_owner(db)
-        else:
-            user = user_for_phone(db, from_number)
-            if user is None:
-                log.info("unknown %s number %s - sending onboarding reply", channel, from_number)
-                token = create_link_token(db, from_number, channel)
-                link = f"{settings.public_base_url}/link-phone?token={token}"
-                send_on_channel(from_number, ONBOARDING_MESSAGE.format(link=link), channel)
-                return
+        user = user_for_phone(db, from_number)
+        if user is None:
+            log.info("unknown %s number %s - sending onboarding reply", channel, from_number)
+            token = create_link_token(db, from_number, channel)
+            link = f"{settings.public_base_url}/link-phone?token={token}"
+            send_on_channel(from_number, ONBOARDING_MESSAGE.format(link=link), channel)
+            return
         if not allow(f"{channel}:{from_number}", max_calls=MESSAGE_RATE_LIMIT, window_s=MESSAGE_RATE_WINDOW_S):
             log.warning("rate limit hit for %s on %s", from_number, channel)
             send_on_channel(from_number, RATE_LIMIT_MESSAGE, channel)
@@ -82,6 +80,44 @@ def process_inbound(from_raw: str, body: str, channel: str) -> None:
         send_on_channel(
             from_number, "Something went wrong on my end. Try again shortly.", channel
         )
+    finally:
+        db.close()
+
+
+def process_inbound_slack(team_id: str, channel: str, body: str) -> None:
+    """Background task for Slack's Events API - routed by team_id (each workspace connects
+    its own SlackInstall, unlike the phone-based channels where the sender's number is
+    itself both the identity and the reply target)."""
+    from app.integrations import slack as slack_integration
+
+    db = SessionLocal()
+    install = None
+    try:
+        install = slack_integration.install_for_team(db, team_id)
+        if install is None:
+            log.warning("inbound Slack event for unrecognized team %s - ignoring", team_id)
+            return
+        if not allow(f"slack:{team_id}", max_calls=MESSAGE_RATE_LIMIT, window_s=MESSAGE_RATE_WINDOW_S):
+            log.warning("rate limit hit for Slack team %s", team_id)
+            slack_integration.send_message(channel, RATE_LIMIT_MESSAGE, bot_token=install.bot_token)
+            return
+        user = db.get(User, install.user_id)
+        if user is None:
+            return
+        user.last_inbound_at = datetime.now(timezone.utc)
+        db.commit()
+        reply = handle_message(db, user_id=user.id, text=body, channel="slack")
+        slack_integration.send_message(channel, reply, bot_token=install.bot_token)
+    except Exception:
+        log.exception("failed handling slack event for team %s", team_id)
+        try:
+            if install is not None:
+                slack_integration.send_message(
+                    channel, "Something went wrong on my end. Try again shortly.",
+                    bot_token=install.bot_token,
+                )
+        except Exception:
+            pass
     finally:
         db.close()
 

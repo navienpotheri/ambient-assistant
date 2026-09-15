@@ -154,6 +154,43 @@ def test_process_inbound_rate_limits_a_single_sender(monkeypatch, db, user):
     assert sent == ["ok", "ok", messaging.RATE_LIMIT_MESSAGE]
 
 
+def test_process_inbound_slack_routes_by_team_and_replies_via_the_teams_bot_token(
+    monkeypatch, db, user
+):
+    from app.integrations import slack as slack_integration
+    from app.models import SlackInstall
+
+    install = SlackInstall(user_id=user.id, team_id="T1", team_name="Acme", bot_token="xoxb-t1")
+    db.add(install)
+    db.commit()
+
+    monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
+    monkeypatch.setattr(messaging, "handle_message", lambda db, user_id, text, channel: f"echo:{text}")
+    captured = {}
+    monkeypatch.setattr(
+        slack_integration, "send_message",
+        lambda channel, body, bot_token=None: captured.update(
+            channel=channel, body=body, bot_token=bot_token
+        ),
+    )
+
+    messaging.process_inbound_slack("T1", "D123", "hello")
+
+    assert captured == {"channel": "D123", "body": "echo:hello", "bot_token": "xoxb-t1"}
+
+
+def test_process_inbound_slack_ignores_an_unrecognized_team(monkeypatch, db):
+    from app.integrations import slack as slack_integration
+
+    monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
+    called = []
+    monkeypatch.setattr(slack_integration, "send_message", lambda *a, **k: called.append(a))
+
+    messaging.process_inbound_slack("T-unknown", "D123", "hello")
+
+    assert called == []
+
+
 def test_process_inbound_location_ignores_an_unknown_number(monkeypatch, db):
     monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
     called = []

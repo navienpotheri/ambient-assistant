@@ -22,6 +22,7 @@ from app.routes import (
     phone_link,
     share,
     slack,
+    slack_oauth,
     sms,
     voice,
     web,
@@ -53,6 +54,7 @@ app.include_router(sms.router)
 app.include_router(whatsapp.router)
 app.include_router(meta_whatsapp.router)
 app.include_router(slack.router)
+app.include_router(slack_oauth.router)
 app.include_router(voice.router)
 app.include_router(share.router)
 app.include_router(phone_link.router)

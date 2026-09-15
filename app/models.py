@@ -229,6 +229,24 @@ class Nudge(Base):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class SlackInstall(Base):
+    """One workspace's bot install, linked to the User who connected it. Slack's Events API
+    has a single Request URL shared across every installation - inbound events carry the
+    workspace's team_id, which this table maps back to the right user and bot token."""
+
+    __tablename__ = "slack_installs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    team_id: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    team_name: Mapped[str] = mapped_column(String(200), default="")
+    bot_token: Mapped[str] = mapped_column(Text)
+    bot_user_id: Mapped[str] = mapped_column(String(32), default="")
+    authed_user_id: Mapped[str] = mapped_column(String(32), default="")
+    scopes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class PhoneLinkToken(Base):
     """A one-tap link sent to an unrecognized number's onboarding reply, letting a
     Google-signed-in web user attach that phone number to their account. See app/phone_link.py."""
