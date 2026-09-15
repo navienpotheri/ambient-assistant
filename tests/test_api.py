@@ -135,3 +135,45 @@ def test_get_chat_history_returns_oldest_first(db, user, monkeypatch):
 
 def test_get_me_returns_the_users_email(db, user):
     assert api.get_me(user) == {"email": user.email}
+
+
+# ---- phone linking ---------------------------------------------------------
+
+def test_link_phone_succeeds_with_a_valid_token(db, user):
+    from app.phone_link import create_link_token
+
+    user.phone = None
+    db.commit()
+    token = create_link_token(db, "+19998887777", "whatsapp")
+
+    result = api.link_phone(api.LinkPhoneRequest(token=token), user, db)
+
+    assert result == {"phone": "+19998887777"}
+    db.refresh(user)
+    assert user.phone == "+19998887777"
+
+
+def test_link_phone_404s_on_an_invalid_token(db, user):
+    import pytest
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as exc:
+        api.link_phone(api.LinkPhoneRequest(token="bogus"), user, db)
+    assert exc.value.status_code == 404
+
+
+def test_link_phone_409s_when_number_belongs_to_someone_else(db, user):
+    import pytest
+    from fastapi import HTTPException
+
+    from app.models import User
+    from app.phone_link import create_link_token
+
+    other = User(phone="+19998887777", email="other@example.com")
+    db.add(other)
+    db.commit()
+    token = create_link_token(db, "+19998887777", "sms")
+
+    with pytest.raises(HTTPException) as exc:
+        api.link_phone(api.LinkPhoneRequest(token=token), user, db)
+    assert exc.value.status_code == 409

@@ -13,6 +13,7 @@ from app.db import SessionLocal
 from app.ingest.location import record_ping
 from app.integrations.twilio_client import send_message as twilio_send_message
 from app.integrations.twilio_client import valid_signature
+from app.phone_link import create_link_token
 from app.users import get_or_create_owner, user_for_phone
 
 log = logging.getLogger(__name__)
@@ -21,8 +22,7 @@ TWIML_ACK = "<?xml version='1.0' encoding='UTF-8'?><Response></Response>"
 
 ONBOARDING_MESSAGE = (
     "Thanks for reaching out - this number isn't linked to an account yet. "
-    "Phone/WhatsApp sign-up is coming soon; for now, sign in at "
-    "{base_url} with Google to use the web assistant."
+    "Tap to connect it: {link}"
 )
 
 
@@ -58,9 +58,9 @@ def process_inbound(from_raw: str, body: str, channel: str) -> None:
             user = user_for_phone(db, from_number)
             if user is None:
                 log.info("unknown %s number %s - sending onboarding reply", channel, from_number)
-                send_on_channel(
-                    from_number, ONBOARDING_MESSAGE.format(base_url=settings.public_base_url), channel
-                )
+                token = create_link_token(db, from_number, channel)
+                link = f"{settings.public_base_url}/link-phone?token={token}"
+                send_on_channel(from_number, ONBOARDING_MESSAGE.format(link=link), channel)
                 return
         user.last_inbound_at = datetime.now(timezone.utc)
         db.commit()

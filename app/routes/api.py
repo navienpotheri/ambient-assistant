@@ -16,6 +16,7 @@ from app.auth import get_current_user
 from app.db import get_db
 from app.integrations.google_oauth import accounts_for_user
 from app.models import Reminder, User
+from app.phone_link import link_phone_to_user
 from app.proactivity.queries import dismiss_nudge, list_pending_nudges, list_pending_reminders
 
 router = APIRouter(prefix="/api")
@@ -151,3 +152,23 @@ def get_connections(user: User = Depends(get_current_user), db: Session = Depend
 @router.get("/me")
 def get_me(user: User = Depends(get_current_user)) -> dict:
     return {"email": user.email}
+
+
+# ---- phone linking ---------------------------------------------------------
+
+class LinkPhoneRequest(BaseModel):
+    token: str
+
+
+@router.post("/phone/link")
+def link_phone(
+    body: LinkPhoneRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> dict:
+    phone, error = link_phone_to_user(db, user, body.token)
+    if error == "expired":
+        raise HTTPException(status_code=404, detail="This link has expired or was already used.")
+    if error == "conflict":
+        raise HTTPException(
+            status_code=409, detail="That number is already connected to a different account."
+        )
+    return {"phone": phone}

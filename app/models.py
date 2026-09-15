@@ -229,6 +229,21 @@ class Nudge(Base):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class PhoneLinkToken(Base):
+    """A one-tap link sent to an unrecognized number's onboarding reply, letting a
+    Google-signed-in web user attach that phone number to their account. See app/phone_link.py."""
+
+    __tablename__ = "phone_link_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    phone: Mapped[str] = mapped_column(String(32), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    channel: Mapped[str] = mapped_column(String(16))  # sms | whatsapp | meta_whatsapp
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class UserSession(Base):
     """A logged-in web session. Revocation is just deleting the row - no JWT/blocklist needed."""
 

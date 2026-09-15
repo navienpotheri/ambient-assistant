@@ -106,6 +106,8 @@ def test_send_on_channel_dispatches_to_twilio(monkeypatch):
 
 
 def test_process_inbound_onboards_an_unknown_number(monkeypatch, db):
+    from app.models import PhoneLinkToken
+
     monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
     captured = {}
     monkeypatch.setattr(
@@ -116,6 +118,11 @@ def test_process_inbound_onboards_an_unknown_number(monkeypatch, db):
 
     assert captured["to"] == "+19998887777"
     assert "isn't linked to an account yet" in captured["body"]
+    assert "/link-phone?token=" in captured["body"]
+
+    token_row = db.query(PhoneLinkToken).filter(PhoneLinkToken.phone == "+19998887777").one()
+    assert token_row.channel == "sms"
+    assert token_row.consumed_at is None
 
 
 def test_process_inbound_runs_the_agent_for_a_known_number(monkeypatch, db, user):

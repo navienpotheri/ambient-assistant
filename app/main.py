@@ -16,6 +16,7 @@ from app.routes import (
     meta_whatsapp,
     mock,
     oauth,
+    phone_link,
     share,
     slack,
     sms,
@@ -46,6 +47,7 @@ app.include_router(meta_whatsapp.router)
 app.include_router(slack.router)
 app.include_router(voice.router)
 app.include_router(share.router)
+app.include_router(phone_link.router)
 app.include_router(mock.router)
 app.include_router(ingest.router)
 app.include_router(api.router)
