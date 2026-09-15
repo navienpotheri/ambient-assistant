@@ -1,13 +1,17 @@
-"""The web account surface: sign in, see connection status, log out.
+"""The web account surface: sign in, the dashboard SPA, log out.
 
-Two pages, kept as plain HTML strings (matching app/routes/share.py's pattern) rather than
-introducing a templating engine - not worth it for two pages with no loops/conditionals.
+`/` is a single plain HTML string (matching app/routes/share.py's pattern) - not worth a
+templating engine for one static login page. `/app` serves the built React dashboard
+(see frontend/) - the actual multi-panel chat/proactivity/connections UI, built via
+`npm run build` in frontend/ and mounted as static files in app/main.py.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request, Response
-from fastapi.responses import HTMLResponse, RedirectResponse
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 from app.auth import (
     SESSION_COOKIE_NAME,
@@ -18,10 +22,11 @@ from app.auth import (
 )
 from app.config import settings
 from app.db import get_db
-from app.integrations.google_oauth import accounts_for_user
 from app.models import User
 
 router = APIRouter()
+
+_FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
 
 _LANDING_PAGE = """<!doctype html>
 <html>
@@ -41,32 +46,8 @@ _LANDING_PAGE = """<!doctype html>
 </head>
 <body>
 <h1>{assistant_name}</h1>
-<p>An ambient assistant with real access to your Gmail and Calendar, reachable over WhatsApp.</p>
+<p>An ambient assistant with real access to your Gmail and Calendar - chat, review proactive nudges, and manage connections all in one dashboard.</p>
 <a class="button" href="/oauth/google/start">Sign in with Google</a>
-</body>
-</html>"""
-
-_APP_PAGE = """<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{assistant_name}</title>
-<style>
-  body {{ font-family: -apple-system, system-ui, sans-serif; background: #0b0b0f; color: #eee;
-         max-width: 480px; margin: 60px auto; padding: 0 24px; }}
-  a {{ color: #4f7cff; }}
-  ul {{ padding-left: 20px; color: #ddd; }}
-  .muted {{ color: #aab; }}
-</style>
-</head>
-<body>
-<h1>Connected</h1>
-<ul>{account_rows}</ul>
-<p class="muted">Syncing your last {backfill_days} days now.</p>
-<p><a href="/oauth/google/start">Connect another Google account</a></p>
-<p class="muted">Phone/WhatsApp linking is coming soon - for now, use the number the team gave you.</p>
-<form method="post" action="/logout"><button type="submit">Log out</button></form>
 </body>
 </html>"""
 
@@ -78,19 +59,18 @@ def landing(user: User | None = Depends(get_current_user_optional)) -> Response:
     return HTMLResponse(_LANDING_PAGE.format(assistant_name=settings.assistant_name))
 
 
-@router.get("/app", response_class=HTMLResponse)
-def app_home(user: User = Depends(get_current_user), db=Depends(get_db)) -> HTMLResponse:
-    accounts = accounts_for_user(db, user.id)
-    rows = "".join(f"<li>{a.account_email or 'Google account'}</li>" for a in accounts)
-    if not rows:
-        rows = "<li>No Google account connected yet</li>"
-    return HTMLResponse(
-        _APP_PAGE.format(
-            assistant_name=settings.assistant_name,
-            account_rows=rows,
-            backfill_days=settings.gmail_backfill_days,
+@router.get("/app")
+def app_home(user: User = Depends(get_current_user)) -> FileResponse:
+    # The auth gate runs server-side before any SPA JS loads for a logged-out visit -
+    # cheaper and simpler than letting the bundle load and then bounce itself. The
+    # dashboard's own data (connections, chat, nudges) comes from /api/* once it's running.
+    index_path = _FRONTEND_DIST / "index.html"
+    if not index_path.exists():
+        raise HTTPException(
+            status_code=503,
+            detail="dashboard build missing - run `npm run build` in frontend/",
         )
-    )
+    return FileResponse(index_path)
 
 
 @router.post("/logout")

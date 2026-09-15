@@ -10,3 +10,8 @@ __pycache__/
 *.sqlite
 *.db
 *.log
+
+# Local-only Claude Code session state - settings.local.json can carry permission rules
+# that embed secrets typed during a session (e.g. a one-off DB tunnel URL); never commit it.
+.claude/settings.local.json
+.claude/scheduled_tasks.lock

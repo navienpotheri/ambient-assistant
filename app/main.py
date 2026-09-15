@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
 from app import models  # noqa: F401  - register mappers before create_all
 from app.db import Base, engine
@@ -48,3 +50,16 @@ app.include_router(mock.router)
 app.include_router(ingest.router)
 app.include_router(api.router)
 app.include_router(web.router)
+
+# The built dashboard SPA (frontend/npm run build). Mounted conditionally - a fresh
+# checkout/CI environment that hasn't run the frontend build yet shouldn't fail to boot
+# over a missing directory; app/routes/web.py::app_home already 503s with a clear message
+# if someone hits /app without this mount having anything to serve.
+_frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+if _frontend_dist.is_dir():
+    app.mount("/static", StaticFiles(directory=_frontend_dist), name="spa-static")
+else:
+    logging.getLogger(__name__).warning(
+        "frontend/dist not found - dashboard UI won't be served until `npm run build` "
+        "is run in frontend/"
+    )
