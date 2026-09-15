@@ -4,10 +4,12 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import sentry_sdk
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from app import models  # noqa: F401  - register mappers before create_all
+from app.config import settings
 from app.db import Base, engine
 from app.routes import (
     api,
@@ -30,6 +32,11 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
+
+if settings.sentry_dsn:
+    # No code changes needed anywhere else - every existing log.exception() call and
+    # every unhandled route/background-task exception is captured automatically.
+    sentry_sdk.init(dsn=settings.sentry_dsn, environment=settings.app_env)
 
 
 @asynccontextmanager

@@ -105,6 +105,11 @@ class Settings(BaseSettings):
     # See app/integrations/shopping.py.
     serpapi_api_key: str = ""
 
+    # Error monitoring (Sentry) - free tier, sentry.io. Empty = disabled; every existing
+    # log.exception() call across the app is auto-captured once a DSN is set, no other
+    # code changes needed. See app/main.py.
+    sentry_dsn: str = ""
+
     @property
     def google_scopes(self) -> list[str]:
         return list(GOOGLE_SCOPES)
