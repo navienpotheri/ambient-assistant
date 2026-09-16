@@ -18,6 +18,13 @@ from app.ingest import timeline as tl
 from app.ingest.google_api import HistoryTooOld, SyncTokenInvalid
 from app.models import GoogleSyncState, OAuthAccount
 
+_ADDR_RE = re.compile(r"<([^>]+)>")
+
+
+def _extract_addr(raw: str) -> str:
+    m = _ADDR_RE.search(raw or "")
+    return (m.group(1) if m else (raw or "")).strip().lower()
+
 log = logging.getLogger(__name__)
 
 # Gmail's own classifier, already computed - far more reliable than guessing bulk senders
@@ -160,7 +167,16 @@ def _ingest_message(db: Session, user_id: int, reader, mid: str, account_email: 
     API can list a message that's since been permanently deleted before we fetch its body,
     and one missing message shouldn't abort the whole sync."""
     try:
-        _ingest_email(db, user_id, reader.get_message(mid))
+        msg = reader.get_message(mid)
+        # Gmail's own SENT label is the only signal google_api.py has for is_from_owner,
+        # but it depends on the message having gone through Gmail's own send path - a
+        # message sent via a third-party client over IMAP can land in the mailbox without
+        # ever getting labeled SENT, even though the From address is unmistakably the
+        # owner's own. Cross-checking the address catches that case without weakening the
+        # existing label-based check (this only ever adds true positives).
+        if not msg["is_from_owner"] and _extract_addr(msg.get("from")) == account_email.lower():
+            msg["is_from_owner"] = True
+        _ingest_email(db, user_id, msg)
         return True
     except HttpError as exc:
         if exc.resp.status == 404:

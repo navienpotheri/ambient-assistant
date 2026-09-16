@@ -146,6 +146,30 @@ def test_gmail_backfill_then_incremental(db, user):
     assert acct.sync_state.gmail_history_id == "140"
 
 
+def test_gmail_backfill_treats_self_sent_mail_as_from_owner_even_without_sent_label(db, user):
+    """Real production case: a message unmistakably from the owner's own address (From
+    header matches the connected account) came back from Gmail's API without the SENT
+    label - a known quirk when mail is sent through a third-party client over IMAP rather
+    than through Gmail itself. Without the address cross-check, this reaches detectors
+    backwards (e.g. awaiting_reply treating the owner's own outbound note as someone else
+    waiting on a reply)."""
+    acct = _account(db, user)
+    g = FakeGmail()
+    g.backfill_ids = ["m1"]
+    self_sent = _msg(
+        "m1", "Navien Potheri Raamesh <me@example.com>", "someone@x.co",
+        "Re: RSVP followup", "Apologies for the delay - I'd still love to attend",
+        sent=False,  # Gmail didn't apply the SENT label, despite the From address
+    )
+    self_sent["labels"] = ["INBOX"]
+    g.msgs = {"m1": self_sent}
+    cal = FakeCalendar([([], "tok-1")])
+
+    sync_account(db, user.id, acct, gmail=g, calendar=cal)
+    item = db.query(TimelineItem).filter(TimelineItem.external_id == "m1").one()
+    assert item.is_from_owner is True
+
+
 def test_gmail_backfill_skips_bulk_labeled_mail(db, user):
     acct = _account(db, user)
     g = FakeGmail()
