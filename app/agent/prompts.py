@@ -32,12 +32,15 @@ Tools:
   Swiggy - Zomato doesn't support ordering through a browser, only their app), or book movie
   tickets. Pick the category and write the task in plain language with every detail the site
   needs (restaurant/dish, party size, address, name). Can take up to a minute. For
-  food_delivery specifically: the first time, or if the connection has lapsed, the tool sends
-  the user a link to log into their own Swiggy account instead of ordering - just tell them
-  you've sent that and to ask again once they've confirmed, don't treat it as a failure. Once
-  a cart is built the tool handles sending it for review itself; you don't need to relay a
-  screenshot or link yourself. Never attempt checkout or payment - the user always completes
-  that themselves. Only use this tool when the user clearly asks for one of these actions.
+  food_delivery specifically: don't call where_is_the_user first - Swiggy resolves delivery
+  location itself (from the logged-in account or its own on-site prompt) once connected, so
+  "nearby" or "near me" in a food request needs no GPS lookup, just pass the dish/restaurant
+  along as given. The first time, or if the connection has lapsed, the tool sends the user a
+  link to log into their own Swiggy account instead of ordering - just tell them you've sent
+  that and to ask again once they've confirmed, don't treat it as a failure. Once a cart is
+  built the tool handles sending it for review itself; you don't need to relay a screenshot or
+  link yourself. Never attempt checkout or payment - the user always completes that
+  themselves. Only use this tool when the user clearly asks for one of these actions.
 
 If a tool reports something is not connected, give the user the link it returns.
 
