@@ -85,6 +85,15 @@ def _describe(state: dict) -> str:
     )
 
 
+def _append_tool_result(messages: list[dict], tool_use_id: str, content: str) -> None:
+    messages.append(
+        {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": tool_use_id, "content": content}],
+        }
+    )
+
+
 def _anthropic_client():
     import anthropic
 
@@ -116,13 +125,13 @@ def run_web_task(
         page = browser.new_page(viewport={"width": 1180, "height": 820})
         try:
             page.goto(start_url, wait_until="domcontentloaded")
-            messages: list[dict] = [
-                {"role": "user", "content": f"Task: {task}\nStarting URL: {start_url}"}
-            ]
+            messages: list[dict] = []
+            task_intro = f"Task: {task}\nStarting URL: {start_url}\n\n"
 
             for step in range(max_steps):
                 state = page.evaluate(_SNAPSHOT_JS)
-                messages.append({"role": "user", "content": _describe(state)})
+                prefix = task_intro if step == 0 else ""
+                messages.append({"role": "user", "content": prefix + _describe(state)})
 
                 resp = client.messages.create(
                     model=settings.anthropic_model,
@@ -142,20 +151,20 @@ def run_web_task(
                     return "The browser agent did not return an action."
 
                 act = dict(call.input)
-                messages.append(
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "tool_result", "tool_use_id": call.id, "content": "ok"}
-                        ],
-                    }
-                )
                 log.info("web_action step %s: %s", step, json.dumps(act))
-
                 kind = act.get("action")
+
+                # Every tool_use gets exactly one tool_result, appended right after we know
+                # the real outcome - never a pre-emptive "ok" followed by a contradicting
+                # message if the action later fails. That mismatch (claiming success before
+                # attempting the action, then bolting on a correction) is what let a stale or
+                # malformed pairing reach the API in the first place.
+                result_text = "ok"
                 if kind == "done":
+                    _append_tool_result(messages, call.id, result_text)
                     return act.get("summary") or "Task complete."
                 if kind == "fail":
+                    _append_tool_result(messages, call.id, result_text)
                     return f"Could not finish: {act.get('summary') or 'no reason given'}"
 
                 loc = page.locator(f'[data-aab-ref="{act.get("ref")}"]')
@@ -164,10 +173,12 @@ def run_web_task(
                         loc.click(timeout=4000)
                     elif kind == "fill":
                         loc.fill(act.get("value", ""), timeout=4000)
+                    else:
+                        result_text = f"Unknown action {kind!r} - ignored."
                 except Exception as exc:  # noqa: BLE001 - report back to the model next turn
-                    messages.append(
-                        {"role": "user", "content": f"That action failed: {exc}"}
-                    )
+                    result_text = f"That action failed: {exc}"
+
+                _append_tool_result(messages, call.id, result_text)
                 page.wait_for_timeout(450)
 
             return "Hit the step limit before finishing the task."

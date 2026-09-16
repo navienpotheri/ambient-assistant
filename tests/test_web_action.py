@@ -67,6 +67,27 @@ class _Block:
         self.__dict__.update(kw)
 
 
+def _assert_valid_pairing(messages: list[dict]) -> None:
+    """Mirrors the API's own rule: an assistant tool_use must be immediately followed by
+    a matching tool_result. Checked on every call so a regression fails fast in tests
+    instead of surfacing as a 400 from the real API in production."""
+    for i, m in enumerate(messages):
+        content = m.get("content")
+        if m["role"] != "assistant" or not isinstance(content, list):
+            continue
+        tool_use_ids = [b.id for b in content if getattr(b, "type", None) == "tool_use"]
+        if not tool_use_ids:
+            continue
+        assert i + 1 < len(messages), f"tool_use at index {i} has no following message"
+        nxt = messages[i + 1]
+        assert nxt["role"] == "user", f"message after tool_use at index {i} isn't 'user'"
+        nxt_content = nxt["content"]
+        assert isinstance(nxt_content, list), f"message after tool_use at index {i} isn't blocks"
+        result_ids = {b["tool_use_id"] for b in nxt_content if b.get("type") == "tool_result"}
+        for tid in tool_use_ids:
+            assert tid in result_ids, f"tool_use {tid} at index {i} has no matching tool_result"
+
+
 class ScriptedClient:
     def __init__(self, plan, code):
         self.messages = self
@@ -75,6 +96,7 @@ class ScriptedClient:
         self._i = 0
 
     def create(self, **kwargs):
+        _assert_valid_pairing(kwargs["messages"])
         text = kwargs["messages"][-1]["content"]
         text = text if isinstance(text, str) else ""
         if self._i >= len(self._plan):
@@ -116,6 +138,43 @@ def test_web_action_completes_each_mock(mock):
             f"complete the {mock} flow",
             _uri(mock),
             client=ScriptedClient(plan, code),
+            headless=True,
+            max_steps=20,
+        )
+    except web_action.WebActionUnavailable as exc:
+        pytest.skip(str(exc))
+    except Exception as exc:  # noqa: BLE001
+        if "playwright install" in str(exc).lower() or "executable doesn't exist" in str(exc).lower():
+            pytest.skip(f"Chromium not available: {exc}")
+        raise
+
+    assert code in outcome
+
+
+class FlakyThenCorrectClient(ScriptedClient):
+    """Fires one deliberately-bad ref (forces a Playwright timeout on the first click) before
+    resuming the real plan - exercises the failed-action path without weakening the pairing
+    check, which still runs on every create() call via the parent class."""
+
+    def __init__(self, plan, code):
+        super().__init__(plan, code)
+        self._forced_failure = False
+
+    def create(self, **kwargs):
+        if not self._forced_failure:
+            self._forced_failure = True
+            _assert_valid_pairing(kwargs["messages"])
+            return self._resp("click", ref=99999)
+        return super().create(**kwargs)
+
+
+def test_web_action_recovers_from_a_failed_action_without_malformed_pairing():
+    plan, code = PLANS["food"]
+    try:
+        outcome = web_action.run_web_task(
+            "complete the food flow",
+            _uri("food"),
+            client=FlakyThenCorrectClient(plan, code),
             headless=True,
             max_steps=20,
         )
