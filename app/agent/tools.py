@@ -505,7 +505,7 @@ def _request_ride(provider, tool_input: dict[str, Any]) -> str:
     return f"Tap to request your ride in Uber: {link}"
 
 
-def _run_web_action(provider, tool_input: dict[str, Any]) -> str:
+def _run_web_action(ctx: ToolContext, provider, tool_input: dict[str, Any]) -> str:
     from app.integrations.web_action import WebActionUnavailable, run_web_task
 
     category = tool_input.get("category", "")
@@ -514,10 +514,14 @@ def _run_web_action(provider, tool_input: dict[str, Any]) -> str:
         return f"Unknown category {category!r}. Use one of {sorted(_CATEGORY_SITES)}."
 
     try:
-        outcome = run_web_task(tool_input["task"], f"{settings.public_base_url}/{path}")
+        result = run_web_task(tool_input["task"], f"{settings.public_base_url}/{path}")
     except WebActionUnavailable as exc:
         return f"Can't do that right now: {exc}"
 
+    if result.paused:
+        return _send_cart_for_review(ctx, result, task=tool_input["task"])
+
+    outcome = result.outcome
     lower = outcome.lower()
     booked = any(t in lower for t in ("confirm", "code", "res-", "order", "ticket", "ride"))
     if booked and category in _CALENDAR_CATEGORIES:
@@ -530,6 +534,42 @@ def _run_web_action(provider, tool_input: dict[str, Any]) -> str:
         )
         return f"{outcome}\n{cal}"
     return outcome
+
+
+def _send_cart_for_review(ctx: ToolContext, result, *, task: str) -> str:
+    """A cart is built and waiting on the user - send the screenshot and a "Confirm & Pay"
+    WhatsApp button (see app/messaging.py::process_inbound_button for what handles the tap).
+    WhatsApp-specific by nature (buttons/images aren't a thing on SMS/Slack) - only fires
+    when the user actually has a phone number to send to."""
+    from app.integrations import meta_whatsapp
+    from app.models import User
+    from app.web_action_sessions import create_pending_session
+
+    user = ctx.db.get(User, ctx.user_id)
+    if user is None or not user.phone:
+        return result.outcome  # no channel to hand off to - just report the summary as text
+
+    session, raw_token = create_pending_session(
+        ctx.db,
+        ctx.user_id,
+        task=task,
+        context_id=result.context_id,
+        provider_session_id=result.provider_session_id,
+        live_view_url=result.live_view_url,
+    )
+    try:
+        if result.screenshot:
+            meta_whatsapp.send_image_message(user.phone, result.screenshot, caption=result.outcome)
+        body = result.outcome
+        if result.live_view_url:
+            body += f"\n\nReview here: {result.live_view_url}"
+        meta_whatsapp.send_button_message(
+            user.phone, body, [(f"confirm_pay:{raw_token}", "Confirm & Pay")]
+        )
+    except Exception:  # noqa: BLE001 - the cart still exists; tell the model, don't crash the turn
+        log.exception("failed to send cart-review handoff for session %s", session.id)
+        return f"{result.outcome} (couldn't send the review message - let the user know directly)"
+    return "Sent the cart to the user on WhatsApp to review and confirm payment."
 
 
 def _manage_tasks(provider, tool_input: dict[str, Any]) -> str:
@@ -640,7 +680,7 @@ def run_tool(name: str, tool_input: dict[str, Any], ctx: ToolContext) -> str:
         if name == "request_ride":
             return _request_ride(provider, tool_input)
         if name == "web_action":
-            return _run_web_action(provider, tool_input)
+            return _run_web_action(ctx, provider, tool_input)
     except ContextNotConnected as exc:
         return exc.hint
     return f"Unknown tool: {name}"

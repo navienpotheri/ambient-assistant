@@ -84,6 +84,52 @@ def process_inbound(from_raw: str, body: str, channel: str) -> None:
         db.close()
 
 
+CONFIRM_PAY_PREFIX = "confirm_pay:"
+
+
+def process_inbound_button(from_raw: str, button_id: str, channel: str) -> None:
+    """Background task for a tapped WhatsApp Reply Button. Only "Confirm & Pay" exists today
+    - routes straight to completing the matching WebActionSession rather than through the
+    normal agent loop, since this is a deterministic action tied to a specific prior cart,
+    not a fresh natural-language request."""
+    from app.integrations import web_action
+    from app.web_action_sessions import get_pending_session
+
+    if not button_id.startswith(CONFIRM_PAY_PREFIX):
+        log.warning("unrecognized button id on %s: %r", channel, button_id)
+        return
+
+    from_number = _bare(from_raw)
+    raw_token = button_id[len(CONFIRM_PAY_PREFIX):]
+    db = SessionLocal()
+    try:
+        user = user_for_phone(db, from_number)
+        if user is None:
+            return
+        session = get_pending_session(db, raw_token)
+        if session is None or session.user_id != user.id:
+            send_on_channel(
+                from_number,
+                "That order's no longer waiting on confirmation - ask me again if you still want it.",
+                channel,
+            )
+            return
+        try:
+            outcome = web_action.confirm_and_pay(session)
+            session.status = "confirmed"
+            session.confirmed_at = datetime.now(timezone.utc)
+        except Exception:
+            log.exception("confirm_and_pay failed for session %s", session.id)
+            session.status = "failed"
+            outcome = "Something went wrong completing that order on my end - check Swiggy directly."
+        db.commit()
+        send_on_channel(from_number, outcome, channel)
+    except Exception:
+        log.exception("failed handling %s button from %s", channel, from_raw)
+    finally:
+        db.close()
+
+
 def process_inbound_slack(team_id: str, channel: str, body: str) -> None:
     """Background task for Slack's Events API - routed by team_id (each workspace connects
     its own SlackInstall, unlike the phone-based channels where the sender's number is

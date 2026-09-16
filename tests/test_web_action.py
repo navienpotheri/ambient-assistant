@@ -148,7 +148,8 @@ def test_web_action_completes_each_mock(mock):
             pytest.skip(f"Chromium not available: {exc}")
         raise
 
-    assert code in outcome
+    assert code in outcome.outcome
+    assert outcome.paused is False
 
 
 class FlakyThenCorrectClient(ScriptedClient):
@@ -185,4 +186,45 @@ def test_web_action_recovers_from_a_failed_action_without_malformed_pairing():
             pytest.skip(f"Chromium not available: {exc}")
         raise
 
-    assert code in outcome
+    assert code in outcome.outcome
+
+
+class ReadyForReviewClient(ScriptedClient):
+    """Stops with ready_for_review right after the cart is built, instead of completing
+    checkout - the path the real Swiggy flow will use so the human confirms payment."""
+
+    def create(self, **kwargs):
+        _assert_valid_pairing(kwargs["messages"])
+        if self._i >= len(self._plan):
+            return self._resp("ready_for_review", summary="Cart ready: 1x Thai green curry.")
+        return super().create(**kwargs)
+
+
+def test_web_action_pauses_for_review_without_browserbase_configured():
+    # food plan up to "order" (adds to cart) - stop short of the checkout-form steps so
+    # ready_for_review fires right after the cart is built.
+    cart_plan = PLANS["food"][0][:3]
+    client = ReadyForReviewClient(cart_plan, "unused")
+
+    result = web_action.run_web_task(
+        "add thai green curry to the cart",
+        _uri("food"),
+        client=client,
+        headless=True,
+        max_steps=20,
+    )
+
+    assert result.paused is True
+    assert "cart ready" in result.outcome.lower()
+    # No Browserbase configured in tests - nothing to hand off, so no session ids are set
+    # even though the model asked to pause.
+    assert result.provider_session_id is None
+    assert result.live_view_url is None
+
+
+def test_confirm_and_pay_requires_browserbase():
+    class _FakeSession:
+        provider_session_id = "sess_123"
+
+    with pytest.raises(web_action.WebActionUnavailable):
+        web_action.confirm_and_pay(_FakeSession())

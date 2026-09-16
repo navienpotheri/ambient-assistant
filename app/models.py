@@ -266,6 +266,31 @@ class PhoneLinkToken(Base):
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class WebActionSession(Base):
+    """A paused browser-automation task, waiting on the user - either to log into a site
+    themselves (see app/integrations/web_action.py's Browserbase persistent-context flow) or
+    to confirm a built cart before the agent drives the final payment click. `token_hash`
+    backs the WhatsApp "Confirm & Pay" button id, same hashed-token pattern as
+    PhoneLinkToken - the raw token never lives in the DB, only its hash."""
+
+    __tablename__ = "web_action_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    # Browserbase's persistent context id for this user's logged-in session - reused on every
+    # order, not just this one, so it outlives any single WebActionSession row.
+    context_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    provider_session_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    live_view_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    task: Mapped[str] = mapped_column(Text, default="")
+    # awaiting_confirmation | confirmed | expired | failed
+    status: Mapped[str] = mapped_column(String(24), default="awaiting_confirmation")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class UserSession(Base):
     """A logged-in web session. Revocation is just deleting the row - no JWT/blocklist needed."""
 

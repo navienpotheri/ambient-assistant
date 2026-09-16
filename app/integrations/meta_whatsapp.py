@@ -71,6 +71,69 @@ def send_template_message(to: str, template_name: str, language: str, body_text:
         resp.raise_for_status()
 
 
+def send_image_message(to: str, image_bytes: bytes, caption: str = "") -> None:
+    """Upload an image (Meta's two-step media flow: upload the bytes, then send a message
+    referencing the returned media id) and send it, e.g. a cart screenshot."""
+    if not settings.meta_whatsapp_token or not settings.meta_whatsapp_phone_number_id:
+        log.warning("Meta WhatsApp not configured; would send image to %s", to)
+        return
+    headers = {"Authorization": f"Bearer {settings.meta_whatsapp_token}"}
+
+    upload_url = _graph_url(f"{settings.meta_whatsapp_phone_number_id}/media")
+    files = {"file": ("screenshot.jpg", image_bytes, "image/jpeg")}
+    data = {"messaging_product": "whatsapp", "type": "image/jpeg"}
+    upload_resp = httpx.post(upload_url, data=data, files=files, headers=headers, timeout=30.0)
+    if upload_resp.status_code >= 400:
+        log.error("Meta WhatsApp media upload failed (%s): %s", upload_resp.status_code, upload_resp.text[:500])
+        upload_resp.raise_for_status()
+    media_id = upload_resp.json()["id"]
+
+    send_url = _graph_url(f"{settings.meta_whatsapp_phone_number_id}/messages")
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": _to_e164_digits(to),
+        "type": "image",
+        "image": {"id": media_id, "caption": caption},
+    }
+    send_resp = httpx.post(send_url, json=payload, headers=headers, timeout=15.0)
+    if send_resp.status_code >= 400:
+        log.error("Meta WhatsApp image send failed (%s): %s", send_resp.status_code, send_resp.text[:500])
+        send_resp.raise_for_status()
+
+
+def send_button_message(to: str, body: str, buttons: list[tuple[str, str]]) -> None:
+    """Send up to 3 tappable Reply Buttons (WhatsApp's own hard cap). Each tuple is
+    (button_id, title) - title is shown to the user and capped at 20 chars by WhatsApp
+    itself; button_id comes back verbatim in the button_reply webhook payload, so it's
+    where a caller embeds whatever it needs to resolve the tap (see parse_inbound_button)."""
+    if not settings.meta_whatsapp_token or not settings.meta_whatsapp_phone_number_id:
+        log.warning("Meta WhatsApp not configured; would send buttons to %s: %s", to, body)
+        return
+    if not 1 <= len(buttons) <= 3:
+        raise ValueError("WhatsApp Reply Buttons support 1-3 buttons")
+    url = _graph_url(f"{settings.meta_whatsapp_phone_number_id}/messages")
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": _to_e164_digits(to),
+        "type": "interactive",
+        "interactive": {
+            "type": "button",
+            "body": {"text": body},
+            "action": {
+                "buttons": [
+                    {"type": "reply", "reply": {"id": bid, "title": title[:20]}}
+                    for bid, title in buttons
+                ]
+            },
+        },
+    }
+    headers = {"Authorization": f"Bearer {settings.meta_whatsapp_token}"}
+    resp = httpx.post(url, json=payload, headers=headers, timeout=15.0)
+    if resp.status_code >= 400:
+        log.error("Meta WhatsApp button send failed (%s): %s", resp.status_code, resp.text[:500])
+        resp.raise_for_status()
+
+
 def verify_webhook(mode: str | None, token: str | None, challenge: str | None) -> str | None:
     """Handshake for GET /webhooks/meta-whatsapp. Returns the challenge to echo, or None."""
     if mode == "subscribe" and token and token == settings.meta_whatsapp_verify_token:
@@ -98,6 +161,24 @@ def parse_inbound(payload: dict) -> tuple[str, str] | None:
         log.warning("could not parse Meta WhatsApp text payload: %r", payload)
         return None
     return f"+{from_digits.lstrip('+')}", body
+
+
+def parse_inbound_button(payload: dict) -> tuple[str, str] | None:
+    """Pull (from_e164, button_id) out of a tapped Reply Button. None if this payload isn't
+    a button_reply - a normal text message or a status callback both fall through here."""
+    msg = _first_message(payload)
+    if msg is None or msg.get("type") != "interactive":
+        return None
+    try:
+        from_digits = msg["from"]
+        interactive = msg["interactive"]
+        if interactive.get("type") != "button_reply":
+            return None
+        button_id = interactive["button_reply"]["id"]
+    except (KeyError, TypeError):
+        log.warning("could not parse Meta WhatsApp button payload: %r", payload)
+        return None
+    return f"+{from_digits.lstrip('+')}", button_id
 
 
 def extract_statuses(payload: dict) -> list[dict]:

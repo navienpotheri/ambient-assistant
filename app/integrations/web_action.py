@@ -3,12 +3,24 @@
 Not screenshot-based - each step it gets a text list of the visible interactive elements
 (each tagged with a numeric ref) plus the page's visible text, and returns one action.
 Reliable and cheap enough for the demo; swap in a vision/GUI-grounding model later.
+
+Two browser backends:
+- Local headless Playwright (default, `settings.browserbase_api_key` empty) - a session lives
+  only for the duration of one `run_web_task` call. Fine for the mock sites in tests; can't
+  support a real login or a paused "review this cart" handoff, since the browser is gone the
+  moment the call returns.
+- Browserbase, a hosted remote browser (`settings.browserbase_api_key` set) - supports
+  persistent contexts (cookies/login survive across separate calls) and stays connectable
+  after `run_web_task` returns, which is what makes the login handoff and the "review the
+  cart, then confirm later" flow possible. See `run_web_task`'s `context_id`/`keep_alive` and
+  `confirm_and_pay` below.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass
 
 from app.config import settings
 
@@ -29,6 +41,10 @@ Rules:
 - Work one step at a time. After an action the page may change; you'll get a fresh snapshot.
 - When the task is clearly complete (for example a confirmation page with a booking code),
   call "done" with a short summary of the outcome, including any confirmation code.
+- If the task is to build a cart/order for the user to review before paying, do not attempt
+  checkout or payment yourself - once the cart is ready, call "ready_for_review" with a short
+  summary of what's in it (items, price, any coupon applied). The user completes payment
+  themselves; you are done once the cart is ready.
 - If you are stuck or the task cannot be completed, call "fail" with the reason.
 - Prefer the first reasonable option; do not over-optimize.
 """
@@ -39,10 +55,13 @@ ACTION_TOOL = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["click", "fill", "done", "fail"]},
+            "action": {
+                "type": "string",
+                "enum": ["click", "fill", "done", "ready_for_review", "fail"],
+            },
             "ref": {"type": "integer", "description": "Element ref for click/fill."},
             "value": {"type": "string", "description": "Text to type for fill."},
-            "summary": {"type": "string", "description": "Outcome for done/fail."},
+            "summary": {"type": "string", "description": "Outcome for done/ready_for_review/fail."},
         },
         "required": ["action"],
     },
@@ -73,6 +92,18 @@ _SNAPSHOT_JS = """
 """
 
 
+@dataclass
+class WebTaskResult:
+    outcome: str
+    # True only for a "ready_for_review" stop - tells run_web_task to leave the browser open
+    # (Browserbase mode) instead of closing it, so confirm_and_pay can resume the same page.
+    paused: bool = False
+    provider_session_id: str | None = None
+    context_id: str | None = None
+    live_view_url: str | None = None
+    screenshot: bytes | None = None
+
+
 def _describe(state: dict) -> str:
     lines = [
         f'[{e["ref"]}] {e["tag"]}{("/" + e["type"]) if e["type"] else ""}  {e["label"]}'.rstrip()
@@ -100,6 +131,104 @@ def _anthropic_client():
     return anthropic.Anthropic(api_key=settings.anthropic_api_key)
 
 
+def _launch(p, *, context_id: str | None, headless: bool):
+    """Acquire a browser+page. Returns (browser, page, context_id, provider_session_id,
+    live_view_url) - the last three are None for local Playwright. `context_id` echoes back
+    the input when given, or the freshly-created one when it wasn't - either way it's the id
+    the caller should hang onto to reconnect later.
+
+    Browserbase specifics (session create, persistent context, live-view URL) are written to
+    match their documented Python SDK shape as of this writing, but haven't been exercised
+    against a real account yet - treat this as a spike to verify, not a settled integration,
+    the first time `settings.browserbase_api_key` is actually set.
+    """
+    if not settings.browserbase_api_key:
+        browser = p.chromium.launch(headless=headless)
+        page = browser.new_page(viewport={"width": 1180, "height": 820})
+        return browser, page, None, None, None
+
+    from browserbase import Browserbase
+
+    bb = Browserbase(api_key=settings.browserbase_api_key)
+    if context_id is None:
+        # No saved context to reconnect to - create a fresh one. The caller (a login-handoff
+        # flow) is responsible for persisting the resulting id somewhere durable (e.g. on the
+        # User row) once the user has actually logged in, or it's lost after this session ends.
+        context_id = bb.contexts.create(project_id=settings.browserbase_project_id).id
+    bb_session = bb.sessions.create(
+        project_id=settings.browserbase_project_id,
+        browser_settings={"context": {"id": context_id, "persist": True}},
+    )
+    browser = p.chromium.connect_over_cdp(bb_session.connect_url)
+    page = browser.contexts[0].pages[0] if browser.contexts and browser.contexts[0].pages else (
+        browser.contexts[0].new_page() if browser.contexts else browser.new_page()
+    )
+    live_view_url = f"https://www.browserbase.com/sessions/{bb_session.id}"
+    return browser, page, context_id, bb_session.id, live_view_url
+
+
+def _drive(page, client, messages: list[dict], task_intro: str, max_steps: int) -> WebTaskResult:
+    """Run the step loop against an already-open `page`, starting from `messages` (empty for
+    a fresh task, or pre-seeded when resuming a session for confirm_and_pay)."""
+    for step in range(max_steps):
+        state = page.evaluate(_SNAPSHOT_JS)
+        prefix = task_intro if step == 0 and not messages else ""
+        messages.append({"role": "user", "content": prefix + _describe(state)})
+
+        resp = client.messages.create(
+            model=settings.anthropic_model,
+            max_tokens=800,
+            output_config={"effort": "low"},
+            system=SYSTEM_PROMPT,
+            tools=[ACTION_TOOL],
+            tool_choice={"type": "tool", "name": "browser_action"},
+            messages=messages,
+        )
+        messages.append({"role": "assistant", "content": resp.content})
+
+        call = next((b for b in resp.content if getattr(b, "type", None) == "tool_use"), None)
+        if call is None:
+            return WebTaskResult("The browser agent did not return an action.")
+
+        act = dict(call.input)
+        log.info("web_action step %s: %s", step, json.dumps(act))
+        kind = act.get("action")
+
+        # Every tool_use gets exactly one tool_result, appended right after we know the real
+        # outcome - never a pre-emptive "ok" followed by a contradicting message if the action
+        # later fails. That mismatch is what let a malformed pairing reach the API before.
+        if kind in ("done", "ready_for_review", "fail"):
+            _append_tool_result(messages, call.id, "ok")
+            summary = act.get("summary") or ""
+            if kind == "fail":
+                return WebTaskResult(f"Could not finish: {summary or 'no reason given'}")
+            if kind == "done":
+                return WebTaskResult(summary or "Task complete.")
+            try:
+                screenshot = page.screenshot(type="jpeg", quality=70)
+            except Exception:  # noqa: BLE001 - the summary still gets through without one
+                log.exception("failed to capture cart screenshot")
+                screenshot = None
+            return WebTaskResult(summary or "Ready for review.", paused=True, screenshot=screenshot)
+
+        result_text = "ok"
+        loc = page.locator(f'[data-aab-ref="{act.get("ref")}"]')
+        try:
+            if kind == "click":
+                loc.click(timeout=4000)
+            elif kind == "fill":
+                loc.fill(act.get("value", ""), timeout=4000)
+            else:
+                result_text = f"Unknown action {kind!r} - ignored."
+        except Exception as exc:  # noqa: BLE001 - report back to the model next turn
+            result_text = f"That action failed: {exc}"
+
+        _append_tool_result(messages, call.id, result_text)
+        page.wait_for_timeout(450)
+
+    return WebTaskResult("Hit the step limit before finishing the task.")
+
+
 def run_web_task(
     task: str,
     start_url: str,
@@ -107,8 +236,19 @@ def run_web_task(
     client=None,
     headless: bool | None = None,
     max_steps: int | None = None,
-) -> str:
-    """Drive a browser to complete `task`, starting at `start_url`. Returns an outcome string."""
+    context_id: str | None = None,
+) -> WebTaskResult:
+    """Drive a browser to complete `task`, starting at `start_url`.
+
+    `context_id` reconnects to a user's persistent, already-logged-in Browserbase context
+    (see app/web_action_sessions.py) instead of a blank session - ignored in local-Playwright
+    mode, where there's no persistence to reconnect to.
+
+    When the model calls "ready_for_review" and Browserbase is configured, the browser is
+    left open (not closed) so a later `confirm_and_pay` call can resume the same session -
+    the returned WebTaskResult carries the session/context ids needed to do that. In local
+    mode, or for "done"/"fail", the browser always closes before returning.
+    """
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:  # pragma: no cover - depends on install
@@ -119,68 +259,67 @@ def run_web_task(
     client = client or _anthropic_client()
     headless = settings.web_action_headless if headless is None else headless
     max_steps = settings.web_action_max_steps if max_steps is None else max_steps
+    using_browserbase = bool(settings.browserbase_api_key)
+
+    p = sync_playwright().start()
+    browser, page, resolved_context_id, provider_session_id, live_view_url = _launch(
+        p, context_id=context_id, headless=headless
+    )
+    result: WebTaskResult | None = None
+    try:
+        page.goto(start_url, wait_until="domcontentloaded")
+        messages: list[dict] = []
+        task_intro = f"Task: {task}\nStarting URL: {start_url}\n\n"
+        result = _drive(page, client, messages, task_intro, max_steps)
+
+        if result.paused and using_browserbase:
+            result.provider_session_id = provider_session_id
+            result.context_id = resolved_context_id
+            result.live_view_url = live_view_url
+        return result
+    finally:
+        keep_open = result is not None and result.paused and using_browserbase
+        if not keep_open:
+            browser.close()
+            p.stop()
+
+
+def confirm_and_pay(session) -> str:
+    """Reconnect to a paused WebActionSession's Browserbase session and drive it to
+    completion - the "Confirm & Pay" button tap resuming after cart review. Requires
+    Browserbase (there is nothing to reconnect to in local-Playwright mode, which never
+    produces a resumable session in the first place)."""
+    if not settings.browserbase_api_key or not session.provider_session_id:
+        raise WebActionUnavailable("No resumable browser session for this order.")
+
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:  # pragma: no cover - depends on install
+        raise WebActionUnavailable(
+            "Playwright isn't installed. Run: pip install playwright && python -m playwright install chromium"
+        ) from exc
+
+    from browserbase import Browserbase
+
+    client = _anthropic_client()
+    max_steps = settings.web_action_max_steps
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=headless)
-        page = browser.new_page(viewport={"width": 1180, "height": 820})
+        bb = Browserbase(api_key=settings.browserbase_api_key)
+        # Reconnecting to an already-running session by id - exact SDK call to verify against
+        # real Browserbase docs/account; sessions.retrieve() plus its connect_url is the
+        # documented shape as of this writing.
+        bb_session = bb.sessions.retrieve(session.provider_session_id)
+        browser = p.chromium.connect_over_cdp(bb_session.connect_url)
         try:
-            page.goto(start_url, wait_until="domcontentloaded")
-            messages: list[dict] = []
-            task_intro = f"Task: {task}\nStarting URL: {start_url}\n\n"
-
-            for step in range(max_steps):
-                state = page.evaluate(_SNAPSHOT_JS)
-                prefix = task_intro if step == 0 else ""
-                messages.append({"role": "user", "content": prefix + _describe(state)})
-
-                resp = client.messages.create(
-                    model=settings.anthropic_model,
-                    max_tokens=800,
-                    output_config={"effort": "low"},
-                    system=SYSTEM_PROMPT,
-                    tools=[ACTION_TOOL],
-                    tool_choice={"type": "tool", "name": "browser_action"},
-                    messages=messages,
-                )
-                messages.append({"role": "assistant", "content": resp.content})
-
-                call = next(
-                    (b for b in resp.content if getattr(b, "type", None) == "tool_use"), None
-                )
-                if call is None:
-                    return "The browser agent did not return an action."
-
-                act = dict(call.input)
-                log.info("web_action step %s: %s", step, json.dumps(act))
-                kind = act.get("action")
-
-                # Every tool_use gets exactly one tool_result, appended right after we know
-                # the real outcome - never a pre-emptive "ok" followed by a contradicting
-                # message if the action later fails. That mismatch (claiming success before
-                # attempting the action, then bolting on a correction) is what let a stale or
-                # malformed pairing reach the API in the first place.
-                result_text = "ok"
-                if kind == "done":
-                    _append_tool_result(messages, call.id, result_text)
-                    return act.get("summary") or "Task complete."
-                if kind == "fail":
-                    _append_tool_result(messages, call.id, result_text)
-                    return f"Could not finish: {act.get('summary') or 'no reason given'}"
-
-                loc = page.locator(f'[data-aab-ref="{act.get("ref")}"]')
-                try:
-                    if kind == "click":
-                        loc.click(timeout=4000)
-                    elif kind == "fill":
-                        loc.fill(act.get("value", ""), timeout=4000)
-                    else:
-                        result_text = f"Unknown action {kind!r} - ignored."
-                except Exception as exc:  # noqa: BLE001 - report back to the model next turn
-                    result_text = f"That action failed: {exc}"
-
-                _append_tool_result(messages, call.id, result_text)
-                page.wait_for_timeout(450)
-
-            return "Hit the step limit before finishing the task."
+            page = browser.contexts[0].pages[0]
+            task_intro = (
+                "Task: complete the checkout for the cart already in this browser and place "
+                "the order, using whatever payment method is already available on this page "
+                "(a saved card/UPI, or the site's own payment step). Call done once the order "
+                "is placed, including any confirmation code shown.\n\n"
+            )
+            result = _drive(page, client, [], task_intro, max_steps)
+            return result.outcome
         finally:
             browser.close()

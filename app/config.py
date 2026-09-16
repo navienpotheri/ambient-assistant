@@ -49,6 +49,14 @@ class Settings(BaseSettings):
     web_action_headless: bool = True
     web_action_max_steps: int = 18
 
+    # Browserbase - hosted remote browser with persistent contexts (cookies/login survive
+    # across separate sessions) and a live-view URL a human can open to watch or take over.
+    # Empty = falls back to local headless Playwright (fine for the mock sites in tests, not
+    # for anything needing a real logged-in account, like Swiggy ordering). See
+    # app/integrations/web_action.py.
+    browserbase_api_key: str = ""
+    browserbase_project_id: str = ""
+
     # Proactivity engine.
     proactivity_max_per_day: int = 5
     # Above this value, an *actionable* candidate (see Candidate.actionable) gets the work

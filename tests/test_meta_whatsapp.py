@@ -129,6 +129,107 @@ def test_send_message_posts_to_graph_api(monkeypatch):
     assert captured["headers"]["Authorization"] == "Bearer tok"
 
 
+def test_parse_inbound_button_extracts_the_tapped_button_id():
+    payload = {
+        "entry": [{"changes": [{"value": {"messages": [{
+            "from": "919000000000",
+            "type": "interactive",
+            "interactive": {
+                "type": "button_reply",
+                "button_reply": {"id": "confirm_pay:abc123", "title": "Confirm & Pay"},
+            },
+        }]}}]}]
+    }
+    assert meta_whatsapp.parse_inbound_button(payload) == ("+919000000000", "confirm_pay:abc123")
+
+
+def test_parse_inbound_button_ignores_text_messages():
+    payload = {
+        "entry": [{"changes": [{"value": {"messages": [
+            {"from": "1", "type": "text", "text": {"body": "hi"}}
+        ]}}]}]
+    }
+    assert meta_whatsapp.parse_inbound_button(payload) is None
+
+
+def test_parse_inbound_button_ignores_non_button_interactive():
+    payload = {
+        "entry": [{"changes": [{"value": {"messages": [{
+            "from": "1", "type": "interactive", "interactive": {"type": "list_reply"},
+        }]}}]}]
+    }
+    assert meta_whatsapp.parse_inbound_button(payload) is None
+
+
+def test_send_button_message_posts_reply_buttons(monkeypatch):
+    captured = {}
+
+    class FakeResp:
+        status_code = 200
+        text = ""
+
+    def fake_post(url, json, headers, timeout):
+        captured.update(url=url, json=json, headers=headers)
+        return FakeResp()
+
+    monkeypatch.setattr(meta_whatsapp.httpx, "post", fake_post)
+    monkeypatch.setattr(meta_whatsapp.settings, "meta_whatsapp_token", "tok")
+    monkeypatch.setattr(meta_whatsapp.settings, "meta_whatsapp_phone_number_id", "12345")
+
+    meta_whatsapp.send_button_message(
+        "+919000000000", "Cart ready", [("confirm_pay:abc123", "Confirm & Pay")]
+    )
+
+    assert captured["json"]["interactive"]["type"] == "button"
+    assert captured["json"]["interactive"]["body"]["text"] == "Cart ready"
+    buttons = captured["json"]["interactive"]["action"]["buttons"]
+    assert buttons == [{"type": "reply", "reply": {"id": "confirm_pay:abc123", "title": "Confirm & Pay"}}]
+
+
+def test_send_button_message_rejects_more_than_three_buttons(monkeypatch):
+    monkeypatch.setattr(meta_whatsapp.settings, "meta_whatsapp_token", "tok")
+    monkeypatch.setattr(meta_whatsapp.settings, "meta_whatsapp_phone_number_id", "12345")
+    buttons = [(f"id{i}", f"title{i}") for i in range(4)]
+    try:
+        meta_whatsapp.send_button_message("+1", "body", buttons)
+        raise AssertionError("expected ValueError for 4 buttons")
+    except ValueError:
+        pass
+
+
+def test_send_image_message_uploads_then_sends(monkeypatch):
+    calls = []
+
+    class FakeUploadResp:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {"id": "media-123"}
+
+    class FakeSendResp:
+        status_code = 200
+        text = ""
+
+    def fake_post(url, headers, timeout, **kwargs):
+        calls.append((url, kwargs))
+        return FakeUploadResp() if "media" in url else FakeSendResp()
+
+    monkeypatch.setattr(meta_whatsapp.httpx, "post", fake_post)
+    monkeypatch.setattr(meta_whatsapp.settings, "meta_whatsapp_token", "tok")
+    monkeypatch.setattr(meta_whatsapp.settings, "meta_whatsapp_phone_number_id", "12345")
+
+    meta_whatsapp.send_image_message("+919000000000", b"fake-jpeg-bytes", caption="Your cart")
+
+    assert len(calls) == 2
+    upload_url, upload_kwargs = calls[0]
+    assert upload_url.endswith("12345/media")
+    assert upload_kwargs["files"]["file"][1] == b"fake-jpeg-bytes"
+    send_url, send_kwargs = calls[1]
+    assert send_url.endswith("12345/messages")
+    assert send_kwargs["json"]["image"] == {"id": "media-123", "caption": "Your cart"}
+
+
 def test_verify_route_echoes_challenge(monkeypatch):
     monkeypatch.setattr(meta_whatsapp.settings, "meta_whatsapp_verify_token", "tok123")
     req = FakeRequest(query={"hub.mode": "subscribe", "hub.verify_token": "tok123", "hub.challenge": "xyz"})
@@ -168,6 +269,27 @@ def test_inbound_route_schedules_location(monkeypatch):
     assert resp.status_code == 200
     assert len(bg.tasks) == 1
     assert bg.tasks[0].args == ("+919000000000", 37.7749, -122.4194, "meta_whatsapp")
+
+
+def test_inbound_route_schedules_button_tap(monkeypatch):
+    from starlette.background import BackgroundTasks
+
+    payload = {
+        "entry": [{"changes": [{"value": {"messages": [{
+            "from": "919000000000",
+            "type": "interactive",
+            "interactive": {
+                "type": "button_reply",
+                "button_reply": {"id": "confirm_pay:abc123", "title": "Confirm & Pay"},
+            },
+        }]}}]}]
+    }
+    req = FakeRequest(json_body=payload)
+    bg = BackgroundTasks()
+    resp = asyncio.run(route.inbound(req, bg))
+    assert resp.status_code == 200
+    assert len(bg.tasks) == 1
+    assert bg.tasks[0].args == ("+919000000000", "confirm_pay:abc123", "meta_whatsapp")
 
 
 def test_inbound_route_logs_a_failed_status_and_schedules_nothing(monkeypatch, caplog):

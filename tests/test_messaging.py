@@ -199,3 +199,106 @@ def test_process_inbound_location_ignores_an_unknown_number(monkeypatch, db):
     messaging.process_inbound_location("+19998887777", 12.9, 77.6, "meta_whatsapp")
 
     assert called == []
+
+
+def test_process_inbound_button_ignores_an_unrecognized_prefix(monkeypatch, db):
+    monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
+    called = []
+    monkeypatch.setattr(messaging, "send_on_channel", lambda *a, **k: called.append(a))
+
+    messaging.process_inbound_button("+15550001111", "some_other_button:xyz", "meta_whatsapp")
+
+    assert called == []
+
+
+def test_process_inbound_button_confirms_and_pays_for_a_valid_session(monkeypatch, db, user):
+    from app.integrations import web_action
+    from app.web_action_sessions import create_pending_session
+
+    user.phone = "+15550001111"
+    db.commit()
+    session, token = create_pending_session(db, user.id, task="order pad thai")
+
+    monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
+    monkeypatch.setattr(web_action, "confirm_and_pay", lambda s: "Order placed! Code FOOD-9X.")
+    sent = []
+    monkeypatch.setattr(messaging, "send_on_channel", lambda *a, **k: sent.append(a))
+
+    messaging.process_inbound_button(
+        "+15550001111", f"{messaging.CONFIRM_PAY_PREFIX}{token}", "meta_whatsapp"
+    )
+
+    assert sent == [("+15550001111", "Order placed! Code FOOD-9X.", "meta_whatsapp")]
+    # process_inbound_button closes its own db.close() on the shared test session, which
+    # detaches `session` - re-fetch by id instead of db.refresh(session).
+    from app.models import WebActionSession
+
+    refreshed = db.get(WebActionSession, session.id)
+    assert refreshed.status == "confirmed"
+    assert refreshed.confirmed_at is not None
+
+
+def test_process_inbound_button_reports_failure_without_crashing(monkeypatch, db, user):
+    from app.integrations import web_action
+    from app.web_action_sessions import create_pending_session
+
+    user.phone = "+15550001111"
+    db.commit()
+    session, token = create_pending_session(db, user.id, task="order pad thai")
+
+    def boom(s):
+        raise RuntimeError("browser disconnected")
+
+    monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
+    monkeypatch.setattr(web_action, "confirm_and_pay", boom)
+    sent = []
+    monkeypatch.setattr(messaging, "send_on_channel", lambda *a, **k: sent.append(a))
+
+    messaging.process_inbound_button(
+        "+15550001111", f"{messaging.CONFIRM_PAY_PREFIX}{token}", "meta_whatsapp"
+    )
+
+    assert len(sent) == 1
+    from app.models import WebActionSession
+
+    refreshed = db.get(WebActionSession, session.id)
+    assert refreshed.status == "failed"
+
+
+def test_process_inbound_button_rejects_an_expired_or_unknown_token(monkeypatch, db, user):
+    user.phone = "+15550001111"
+    db.commit()
+
+    monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
+    sent = []
+    monkeypatch.setattr(messaging, "send_on_channel", lambda *a, **k: sent.append(a))
+
+    messaging.process_inbound_button(
+        "+15550001111", f"{messaging.CONFIRM_PAY_PREFIX}bogus", "meta_whatsapp"
+    )
+
+    assert len(sent) == 1
+    assert "no longer waiting" in sent[0][1]
+
+
+def test_process_inbound_button_rejects_a_session_belonging_to_a_different_user(monkeypatch, db, user):
+    from app.models import User
+    from app.web_action_sessions import create_pending_session
+
+    other = User(phone="+19998887777", email="other@example.com")
+    db.add(other)
+    db.commit()
+    user.phone = "+15550001111"
+    db.commit()
+    _, token = create_pending_session(db, other.id, task="order pad thai")
+
+    monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
+    sent = []
+    monkeypatch.setattr(messaging, "send_on_channel", lambda *a, **k: sent.append(a))
+
+    messaging.process_inbound_button(
+        "+15550001111", f"{messaging.CONFIRM_PAY_PREFIX}{token}", "meta_whatsapp"
+    )
+
+    assert len(sent) == 1
+    assert "no longer waiting" in sent[0][1]
