@@ -51,13 +51,28 @@ _MARKETING_SUBJECT_RE = re.compile(
     re.I,
 )
 
+# Gmail's own CATEGORY_* labels aren't reliable enough on their own - the same newsletter
+# has been observed landing under CATEGORY_UPDATES one day and CATEGORY_PERSONAL the next,
+# slipping the bulk-label check and reaching detectors that assume a real person wrote it
+# (e.g. awaiting_reply flagging "ETTelecom Latest News is waiting on a reply"). A sender
+# address pattern is a second, independent signal that doesn't depend on Gmail's own
+# classifier being consistent.
+_BULK_SENDER_RE = re.compile(
+    r"(?:^|[<.\-_])(no-?reply|newsletter|digest|notifications?|updates?|alerts?)(?:[.\-_@])",
+    re.I,
+)
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
 def _is_bulk(msg: dict) -> bool:
-    return not msg.get("is_from_owner") and _BULK_LABELS.intersection(msg.get("labels", []))
+    if msg.get("is_from_owner"):
+        return False
+    if _BULK_LABELS.intersection(msg.get("labels", [])):
+        return True
+    return bool(_BULK_SENDER_RE.search(msg.get("from") or ""))
 
 
 def _vendor(msg: dict) -> str | None:

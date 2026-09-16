@@ -163,6 +163,26 @@ def test_gmail_backfill_skips_bulk_labeled_mail(db, user):
     assert {e.external_id for e in emails} == {"m2"}
 
 
+def test_gmail_backfill_skips_newsletter_mislabeled_as_personal(db, user):
+    """Gmail's own CATEGORY_* labels aren't consistent for the same sender - a real
+    production case had the identical newsletter land under CATEGORY_UPDATES once and
+    CATEGORY_PERSONAL another time. Without a sender-pattern backstop, the mislabeled
+    copy reaches detectors that assume a real person wrote it (e.g. awaiting_reply)."""
+    acct = _account(db, user)
+    g = FakeGmail()
+    g.backfill_ids = ["m1"]
+    newsletter = _msg(
+        "m1", "ETTelecom Latest News <newsletter@ettelecom.com>", "me@example.com",
+        "Telcos face 'opex trap'?", "Vodafone Idea seeks loan for capex",
+    )
+    newsletter["labels"] = ["INBOX", "CATEGORY_PERSONAL"]  # Gmail's classifier misfired
+    g.msgs = {"m1": newsletter}
+    cal = FakeCalendar([([], "tok-1")])
+
+    sync_account(db, user.id, acct, gmail=g, calendar=cal)
+    assert db.query(TimelineItem).count() == 0
+
+
 def test_gmail_backfill_tags_commerce_receipts_even_if_labeled_bulk(db, user):
     acct = _account(db, user)
     g = FakeGmail()
