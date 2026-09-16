@@ -288,6 +288,37 @@ def run_web_task(
             p.stop()
 
 
+def start_login(start_url: str) -> tuple[str, str, str]:
+    """Open a fresh Browserbase session on a site's own login page, for the user to log into
+    themselves - no automation, Claude never drives or sees this page. Returns
+    (context_id, provider_session_id, live_view_url) to persist on a WebActionSession
+    (kind="login"). The session is deliberately left open: the user finishes logging in on
+    their own time via live_view_url, and once they confirm, app/web_action_sessions.py's
+    finish_login just records the (already-persisted, by Browserbase's own context.persist)
+    context id - there's nothing for this process to reconnect to or verify.
+
+    Requires Browserbase - there's no one for a human to hand a local-Playwright session to."""
+    if not settings.browserbase_api_key:
+        raise WebActionUnavailable("Connecting an account needs Browserbase to be configured.")
+
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:  # pragma: no cover - depends on install
+        raise WebActionUnavailable(
+            "Playwright isn't installed. Run: pip install playwright && python -m playwright install chromium"
+        ) from exc
+
+    p = sync_playwright().start()
+    browser, page, context_id, provider_session_id, live_view_url = _launch(
+        p, context_id=None, headless=True
+    )
+    page.goto(start_url, wait_until="domcontentloaded")
+    # Deliberately not closed - see docstring. Local resources are released whenever this
+    # process/object is garbage collected; the remote Browserbase session is unaffected
+    # either way, same reasoning as the "leave it open" path in run_web_task.
+    return context_id, provider_session_id, live_view_url
+
+
 def _reconnect_and_drive(session, task_intro: str) -> WebTaskResult:
     """Reconnect to a paused WebActionSession's Browserbase session and run one more leg of
     the drive loop. Shared by confirm_and_pay (resuming after the cart-review tap) and

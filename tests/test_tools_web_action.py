@@ -19,21 +19,24 @@ def test_web_action_surfaces_unavailable_playwright(monkeypatch, db, user):
     monkeypatch.setattr(web_action, "run_web_task", fake_run_web_task)
     ctx = ToolContext(db=db, user_id=user.id)
 
-    result = run_tool("web_action", {"category": "food_delivery", "task": "order food"}, ctx)
+    result = run_tool("web_action", {"category": "restaurant", "task": "book a table"}, ctx)
 
     assert "Can't do that right now" in result
 
 
 def test_web_action_returns_the_outcome_for_a_completed_non_paused_task(monkeypatch, db, user):
+    # Outcome text deliberately avoids the "booked" trigger words (confirm/code/res-/order/
+    # ticket/ride) - this test is about the plain pass-through path, not the calendar-linking
+    # behavior, which is covered separately.
     monkeypatch.setattr(
         web_action, "run_web_task",
-        lambda *a, **k: WebTaskResult("Order confirmed, code FOOD-3K9P."),
+        lambda *a, **k: WebTaskResult("Table is set for 7pm, party of 2."),
     )
     ctx = ToolContext(db=db, user_id=user.id)
 
-    result = run_tool("web_action", {"category": "food_delivery", "task": "order food"}, ctx)
+    result = run_tool("web_action", {"category": "restaurant", "task": "book a table"}, ctx)
 
-    assert result == "Order confirmed, code FOOD-3K9P."
+    assert result == "Table is set for 7pm, party of 2."
 
 
 def test_web_action_without_a_phone_reports_the_summary_as_text_when_paused(monkeypatch, db, user):
@@ -41,13 +44,13 @@ def test_web_action_without_a_phone_reports_the_summary_as_text_when_paused(monk
     db.commit()
     monkeypatch.setattr(
         web_action, "run_web_task",
-        lambda *a, **k: WebTaskResult("Cart ready: 1x pad thai.", paused=True),
+        lambda *a, **k: WebTaskResult("Table held for review.", paused=True),
     )
     ctx = ToolContext(db=db, user_id=user.id)
 
-    result = run_tool("web_action", {"category": "food_delivery", "task": "order food"}, ctx)
+    result = run_tool("web_action", {"category": "restaurant", "task": "book a table"}, ctx)
 
-    assert result == "Cart ready: 1x pad thai."
+    assert result == "Table held for review."
 
 
 def test_web_action_sends_a_confirm_and_pay_handoff_when_paused(monkeypatch, db, user):
@@ -68,7 +71,7 @@ def test_web_action_sends_a_confirm_and_pay_handoff_when_paused(monkeypatch, db,
     monkeypatch.setattr(meta_whatsapp, "send_button_message", lambda *a, **k: sent_buttons.append(a))
     ctx = ToolContext(db=db, user_id=user.id)
 
-    result = run_tool("web_action", {"category": "food_delivery", "task": "order pad thai"}, ctx)
+    result = run_tool("web_action", {"category": "restaurant", "task": "book a table"}, ctx)
 
     assert "Sent the cart" in result
     assert sent_images and sent_images[0][0] == "+15550001111"
@@ -80,7 +83,8 @@ def test_web_action_sends_a_confirm_and_pay_handoff_when_paused(monkeypatch, db,
     raw_token = button_id[len("confirm_pay:"):]
     session = get_pending_session(db, raw_token)
     assert session is not None
-    assert session.task == "order pad thai"
+    assert session.task == "book a table"
+    assert session.kind == "cart_review"
     assert session.context_id == "ctx1"
     assert session.provider_session_id == "sess1"
 
@@ -100,7 +104,66 @@ def test_web_action_paused_handoff_send_failure_does_not_crash_the_turn(monkeypa
     monkeypatch.setattr(meta_whatsapp, "send_button_message", boom)
     ctx = ToolContext(db=db, user_id=user.id)
 
-    result = run_tool("web_action", {"category": "food_delivery", "task": "order food"}, ctx)
+    result = run_tool("web_action", {"category": "restaurant", "task": "book a table"}, ctx)
 
     assert "Cart ready" in result
     assert "couldn't send" in result
+
+
+def test_food_delivery_without_a_connected_swiggy_account_starts_the_login_handoff(monkeypatch, db, user):
+    user.phone = "+15550001111"
+    db.commit()
+    monkeypatch.setattr(
+        web_action, "start_login",
+        lambda start_url: ("ctx_new", "sess_new", "https://browserbase.com/sessions/sess_new"),
+    )
+    run_web_task_called = []
+    monkeypatch.setattr(
+        web_action, "run_web_task", lambda *a, **k: run_web_task_called.append(1)
+    )
+    sent_buttons = []
+    from app.integrations import meta_whatsapp
+    monkeypatch.setattr(meta_whatsapp, "send_button_message", lambda *a, **k: sent_buttons.append(a))
+    ctx = ToolContext(db=db, user_id=user.id)
+
+    result = run_tool(
+        "web_action", {"category": "food_delivery", "task": "order pad thai"}, ctx
+    )
+
+    assert "not connected to swiggy" in result.lower()
+    assert run_web_task_called == []  # never got to ordering
+    assert sent_buttons and sent_buttons[0][0] == "+15550001111"
+    button_id, title = sent_buttons[0][2][0]
+    assert title == "I'm logged in"
+    assert button_id.startswith("confirm_login:")
+
+    raw_token = button_id[len("confirm_login:"):]
+    session = get_pending_session(db, raw_token, kind="login")
+    assert session is not None
+    assert session.context_id == "ctx_new"
+
+
+def test_food_delivery_with_a_connected_account_orders_directly(monkeypatch, db, user):
+    from app.models import User
+
+    user.phone = "+15550001111"
+    stored_user = db.get(User, user.id)
+    stored_user.swiggy_context_id = "ctx_existing"
+    db.commit()
+
+    captured = {}
+
+    def fake_run_web_task(task, url, **kwargs):
+        captured.update(task=task, url=url, kwargs=kwargs)
+        return WebTaskResult("Order confirmed, code FOOD-9X.")
+
+    monkeypatch.setattr(web_action, "run_web_task", fake_run_web_task)
+    ctx = ToolContext(db=db, user_id=user.id)
+
+    result = run_tool(
+        "web_action", {"category": "food_delivery", "task": "order pad thai"}, ctx
+    )
+
+    assert result == "Order confirmed, code FOOD-9X."
+    assert captured["kwargs"]["context_id"] == "ctx_existing"
+    assert "swiggy.com" in captured["url"]

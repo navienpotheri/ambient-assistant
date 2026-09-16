@@ -34,9 +34,12 @@ def create_pending_session(
     context_id: str | None = None,
     provider_session_id: str | None = None,
     live_view_url: str | None = None,
+    kind: str = "cart_review",
 ) -> tuple[WebActionSession, str]:
     """Create a row awaiting confirmation and return (row, raw_token) - the raw token is
-    what goes in the WhatsApp button id, never persisted itself."""
+    what goes in the WhatsApp button id, never persisted itself. `kind` distinguishes the
+    one-time login handoff from the recurring cart-review/payment one - same mechanics,
+    different meaning for what a button tap should do."""
     now = datetime.now(timezone.utc)
     raw = secrets.token_urlsafe(24)
     session = WebActionSession(
@@ -46,6 +49,7 @@ def create_pending_session(
         provider_session_id=provider_session_id,
         live_view_url=live_view_url,
         task=task,
+        kind=kind,
         status="awaiting_confirmation",
         created_at=now,
         expires_at=now + timedelta(minutes=TOKEN_TTL_MINUTES),
@@ -55,20 +59,36 @@ def create_pending_session(
     return session, raw
 
 
-def get_pending_session(db: Session, raw_token: str) -> WebActionSession | None:
+def get_pending_session(
+    db: Session, raw_token: str, *, kind: str | None = None
+) -> WebActionSession | None:
     """Look up a still-valid, not-yet-confirmed session by its raw token. None if it doesn't
-    exist, already resolved, or expired - callers should treat all of those as "can't confirm
-    this anymore" rather than distinguishing why."""
+    exist, already resolved, expired, or (when `kind` is given) is the wrong kind of session
+    for the caller - callers should treat all of those as "can't confirm this anymore" rather
+    than distinguishing why."""
     session = db.scalar(
         select(WebActionSession).where(WebActionSession.token_hash == _hash_token(raw_token))
     )
     if session is None or session.status != "awaiting_confirmation":
+        return None
+    if kind is not None and session.kind != kind:
         return None
     if _aware(session.expires_at) < datetime.now(timezone.utc):
         session.status = "expired"
         db.commit()
         return None
     return session
+
+
+def finish_login(db: Session, session: WebActionSession, user) -> None:
+    """Persist the now-logged-in context onto the user and resolve the session - the login
+    itself already happened on Browserbase's side the moment the user signed in (the context
+    was created with persist=True), so there's nothing left to verify here beyond recording
+    which context to reuse for future orders."""
+    user.swiggy_context_id = session.context_id
+    session.status = "confirmed"
+    session.confirmed_at = datetime.now(timezone.utc)
+    db.commit()
 
 
 def get_awaiting_otp_session(db: Session, user_id: int) -> WebActionSession | None:

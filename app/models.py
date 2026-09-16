@@ -28,6 +28,10 @@ class User(Base):
     # address..."). Distinct from LocationPing, which is live GPS - this is a durable note
     # the user explicitly asked to be remembered, not a location fix.
     address: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Browserbase persistent context id for the user's own, already-logged-in Swiggy session -
+    # set once via the login handoff (see app/integrations/web_action.py), reused for every
+    # order after that so the agent never sees or handles the actual login.
+    swiggy_context_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     last_inbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -284,6 +288,10 @@ class WebActionSession(Base):
     provider_session_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     live_view_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     task: Mapped[str] = mapped_column(Text, default="")
+    # cart_review (default, the existing "confirm this cart and pay" flow) | login (the
+    # one-time "I've logged into Swiggy myself" handoff - same pause/resume/token mechanics,
+    # different meaning for the button tap and no automated driving in between).
+    kind: Mapped[str] = mapped_column(String(24), default="cart_review")
     # awaiting_confirmation | awaiting_otp | confirmed | expired | failed
     status: Mapped[str] = mapped_column(String(24), default="awaiting_confirmation")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

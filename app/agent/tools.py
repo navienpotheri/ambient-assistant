@@ -23,11 +23,23 @@ class ToolContext:
 
 _CATEGORY_SITES = {
     "restaurant": "mock/resy",
-    "food_delivery": "mock/food",
+    # The real thing, not a mock - Swiggy is the only major Indian food-delivery platform
+    # that supports ordering through a plain browser (Zomato requires their app). Ordering
+    # needs the user's own logged-in session - see _run_web_action's login-handoff check.
+    "food_delivery": "https://www.swiggy.com/",
     "movie": "mock/movies",
 }
 # Categories where a successful booking is worth putting on the calendar too.
 _CALENDAR_CATEGORIES = {"restaurant", "movie"}
+# Categories that need the user's own logged-in account (a persistent Browserbase context)
+# rather than a fresh/guest session each time - see _run_web_action.
+_LOGIN_REQUIRED_CATEGORIES = {"food_delivery"}
+
+
+def _site_url(path: str) -> str:
+    if path.startswith(("http://", "https://")):
+        return path
+    return f"{settings.public_base_url}/{path}"
 
 TOOLS_SPEC: list[dict[str, Any]] = [
     {
@@ -507,14 +519,24 @@ def _request_ride(provider, tool_input: dict[str, Any]) -> str:
 
 def _run_web_action(ctx: ToolContext, provider, tool_input: dict[str, Any]) -> str:
     from app.integrations.web_action import WebActionUnavailable, run_web_task
+    from app.models import User
 
     category = tool_input.get("category", "")
     path = _CATEGORY_SITES.get(category)
     if path is None:
         return f"Unknown category {category!r}. Use one of {sorted(_CATEGORY_SITES)}."
 
+    context_id = None
+    if category in _LOGIN_REQUIRED_CATEGORIES:
+        user = ctx.db.get(User, ctx.user_id)
+        if user is None:
+            return "No account found for this conversation."
+        if not user.swiggy_context_id:
+            return _start_swiggy_login(ctx, user)
+        context_id = user.swiggy_context_id
+
     try:
-        result = run_web_task(tool_input["task"], f"{settings.public_base_url}/{path}")
+        result = run_web_task(tool_input["task"], _site_url(path), context_id=context_id)
     except WebActionUnavailable as exc:
         return f"Can't do that right now: {exc}"
 
@@ -570,6 +592,44 @@ def _send_cart_for_review(ctx: ToolContext, result, *, task: str) -> str:
         log.exception("failed to send cart-review handoff for session %s", session.id)
         return f"{result.outcome} (couldn't send the review message - let the user know directly)"
     return "Sent the cart to the user on WhatsApp to review and confirm payment."
+
+
+def _start_swiggy_login(ctx: ToolContext, user) -> str:
+    """First-time (or re-auth) Swiggy connect: open a fresh login page for the user, send
+    them the link plus an "I'm logged in" button. See app/messaging.py::process_inbound_button
+    for the confirm_login: tap handler, and app/web_action_sessions.py::finish_login for what
+    happens once they confirm."""
+    from app.integrations import meta_whatsapp, web_action
+    from app.web_action_sessions import create_pending_session
+
+    if not user.phone:
+        return "Can't connect Swiggy without a WhatsApp number on file."
+
+    try:
+        context_id, provider_session_id, live_view_url = web_action.start_login(
+            _site_url(_CATEGORY_SITES["food_delivery"])
+        )
+    except web_action.WebActionUnavailable as exc:
+        return f"Can't do that right now: {exc}"
+
+    _, raw_token = create_pending_session(
+        ctx.db,
+        ctx.user_id,
+        task="connect Swiggy",
+        context_id=context_id,
+        provider_session_id=provider_session_id,
+        live_view_url=live_view_url,
+        kind="login",
+    )
+    meta_whatsapp.send_button_message(
+        user.phone,
+        f"You're not connected to Swiggy yet - tap to log in, then let me know: {live_view_url}",
+        [(f"confirm_login:{raw_token}", "I'm logged in")],
+    )
+    return (
+        "Not connected to Swiggy yet - sent a link to log in. Once they've done that and "
+        "tapped the confirm button, ask them to repeat the order."
+    )
 
 
 def _manage_tasks(provider, tool_input: dict[str, Any]) -> str:

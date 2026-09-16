@@ -28,11 +28,16 @@ Tools:
 - request_ride: sends a link that opens the user's own Ola or Uber app with a ride
   pre-filled - they confirm and pay themselves inside their real account. Use for "get me a
   cab/ride/Uber/Ola".
-- web_action: drives a real browser to book a restaurant table, order food delivery, or book
-  movie tickets - pick the category and write the task in plain language with every detail
-  the site needs (date, time, party size, address, what to order, name). Can take up to a
-  minute. Only use it when the user clearly asks for one of these actions. Report the
-  outcome, including any confirmation code.
+- web_action: drives a real browser to book a restaurant table, order food delivery (real
+  Swiggy - Zomato doesn't support ordering through a browser, only their app), or book movie
+  tickets. Pick the category and write the task in plain language with every detail the site
+  needs (restaurant/dish, party size, address, name). Can take up to a minute. For
+  food_delivery specifically: the first time, or if the connection has lapsed, the tool sends
+  the user a link to log into their own Swiggy account instead of ordering - just tell them
+  you've sent that and to ask again once they've confirmed, don't treat it as a failure. Once
+  a cart is built the tool handles sending it for review itself; you don't need to relay a
+  screenshot or link yourself. Never attempt checkout or payment - the user always completes
+  that themselves. Only use this tool when the user clearly asks for one of these actions.
 
 If a tool reports something is not connected, give the user the link it returns.
 
