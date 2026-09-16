@@ -24,6 +24,10 @@ class User(Base):
     # Google's stable subject claim - unlike email, it never changes hands or gets reused,
     # so it's the reliable key for "is this the same person logging in again".
     google_sub: Mapped[str | None] = mapped_column(String(255), unique=True, index=True, nullable=True)
+    # Freeform, user-stated address for deliveries/bookings (e.g. "make a note of my
+    # address..."). Distinct from LocationPing, which is live GPS - this is a durable note
+    # the user explicitly asked to be remembered, not a location fix.
+    address: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_inbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

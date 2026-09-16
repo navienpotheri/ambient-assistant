@@ -48,6 +48,13 @@ def _owner_name(db: Session, user_id: int) -> str:
     return "the user"
 
 
+def _owner_address(db: Session, user_id: int) -> str:
+    user = db.get(User, user_id)
+    if user and user.address:
+        return f"Saved address on file: {user.address}"
+    return "No saved address on file yet - ask if one is needed."
+
+
 def load_recent_messages(db: Session, user_id: int, limit: int = 50) -> list[Message]:
     """Oldest-first, for a UI to render as a transcript - distinct from _load_history's
     newest-N-reversed window, which is an internal detail of building the model's context."""
@@ -78,6 +85,7 @@ def handle_message(
         owner_name=_owner_name(db, user_id),
         today=now.strftime("%A %d %B %Y"),
         tz="UTC",
+        address=_owner_address(db, user_id),
     )
 
     messages = _load_history(db, user_id)

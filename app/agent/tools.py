@@ -183,6 +183,22 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "save_address",
+        "description": (
+            "Save or update the user's address as a durable note, reused automatically in "
+            "future turns (e.g. for web_action deliveries) - you won't need to ask again. "
+            "Use whenever they say something like 'make a note of my address' or give an "
+            "address to remember. Not for a one-off destination that isn't meant to stick."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "address": {"type": "string", "description": "The full address to remember."},
+            },
+            "required": ["address"],
+        },
+    },
+    {
         "name": "list_open_loops",
         "description": (
             "List persisted commitments and asks the user is tracking - things they owe "
@@ -544,6 +560,19 @@ def _set_reminder(ctx: ToolContext, tool_input: dict[str, Any]) -> str:
     return f"Reminder set for {due_at.strftime('%a %d %b %Y %H:%M UTC')}: {tool_input['message']}"
 
 
+def _save_address(ctx: ToolContext, tool_input: dict[str, Any]) -> str:
+    from app.models import User
+
+    address = (tool_input.get("address") or "").strip()
+    if not address:
+        return "No address given."
+
+    user = ctx.db.get(User, ctx.user_id)
+    user.address = address
+    ctx.db.commit()
+    return f"Saved: {address}"
+
+
 def _manage_calendar_event(provider, tool_input: dict[str, Any]) -> str:
     action = tool_input.get("action")
     if action == "create":
@@ -595,6 +624,8 @@ def run_tool(name: str, tool_input: dict[str, Any], ctx: ToolContext) -> str:
             return provider.create_presentation(tool_input["title"], tool_input["slides"])
         if name == "set_reminder":
             return _set_reminder(ctx, tool_input)
+        if name == "save_address":
+            return _save_address(ctx, tool_input)
         if name == "list_open_loops":
             status = tool_input.get("status", "open")
             return _format_open_loops(list_open_loops(ctx.db, ctx.user_id, status))
