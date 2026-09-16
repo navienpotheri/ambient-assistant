@@ -115,19 +115,19 @@ def test_food_delivery_without_a_connected_swiggy_account_starts_the_login_hando
     db.commit()
     monkeypatch.setattr(
         web_action, "start_login",
-        lambda start_url, phone: WebTaskResult(
-            "OTP sent to your phone.", paused=True,
+        lambda start_url: WebTaskResult(
+            "Log in on the page that opens, then let me know.", paused=True,
             context_id="ctx_new", provider_session_id="sess_new",
-            live_view_url="https://browserbase.com/sessions/sess_new",
+            live_view_url="https://www.browserbase.com/sessions/sess_new/debug",
         ),
     )
     run_web_task_called = []
     monkeypatch.setattr(
         web_action, "run_web_task", lambda *a, **k: run_web_task_called.append(1)
     )
-    sent_messages = []
+    sent_buttons = []
     from app.integrations import meta_whatsapp
-    monkeypatch.setattr(meta_whatsapp, "send_message", lambda *a, **k: sent_messages.append(a))
+    monkeypatch.setattr(meta_whatsapp, "send_button_message", lambda *a, **k: sent_buttons.append(a))
     ctx = ToolContext(db=db, user_id=user.id)
 
     result = run_tool(
@@ -136,13 +136,14 @@ def test_food_delivery_without_a_connected_swiggy_account_starts_the_login_hando
 
     assert "not connected to swiggy" in result.lower()
     assert run_web_task_called == []  # never got to ordering
-    assert sent_messages and sent_messages[0][0] == "+15550001111"
-    assert "OTP sent" in sent_messages[0][1]
+    assert sent_buttons and sent_buttons[0][0] == "+15550001111"
+    button_id, title = sent_buttons[0][2][0]
+    assert title == "I'm logged in"
+    assert button_id.startswith("confirm_login:")
 
-    from app.web_action_sessions import get_awaiting_otp_session
-    session = get_awaiting_otp_session(db, user.id)
+    raw_token = button_id[len("confirm_login:"):]
+    session = get_pending_session(db, raw_token, kind="login")
     assert session is not None
-    assert session.kind == "login"
     assert session.context_id == "ctx_new"
 
 

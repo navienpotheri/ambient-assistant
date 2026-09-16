@@ -297,16 +297,18 @@ def run_web_task(
             p.stop()
 
 
-def start_login(start_url: str, phone: str) -> WebTaskResult:
-    """Drive a site's own login form as far as automation can: open a fresh Browserbase
-    session, enter the user's phone number, and request the OTP - then stop, via the same
-    "ready_for_review" rule the SYSTEM_PROMPT already applies to any field only the user can
-    fill. The caller texts the user for the code and resumes with complete_login; nothing here
-    persists onto the user - a context is only trustworthy once complete_login's own "done"
-    call confirms the resulting page is actually behind login, not just because the user says
-    so (see app/web_action_sessions.py::finish_login's caller).
+def start_login(start_url: str) -> WebTaskResult:
+    """Open a fresh Browserbase session on a site's own login page, for the user to log into
+    themselves via the live view - no automation, Claude never drives or sees this page (the
+    user's Swiggy credentials/OTP never pass through us). Returns a paused WebTaskResult
+    carrying the context/session/live-view ids for the caller to persist on a WebActionSession
+    (kind="login") and hand the live-view link to the user.
 
-    Requires Browserbase - a fresh context needs somewhere persistent to reconnect to later."""
+    The session is deliberately left open: the user finishes logging in on their own time, and
+    once they say so, verify_login below reconnects to check it actually worked before
+    anything is persisted - see app/web_action_sessions.py::finish_login's caller.
+
+    Requires Browserbase - there's no one for a human to hand a local-Playwright session to."""
     if not settings.browserbase_api_key:
         raise WebActionUnavailable("Connecting an account needs Browserbase to be configured.")
 
@@ -317,49 +319,35 @@ def start_login(start_url: str, phone: str) -> WebTaskResult:
             "Playwright isn't installed. Run: pip install playwright && python -m playwright install chromium"
         ) from exc
 
-    client = _anthropic_client()
-    max_steps = settings.web_action_max_steps
-
     p = sync_playwright().start()
     browser, page, context_id, provider_session_id, live_view_url = _launch(
         p, context_id=None, headless=True
     )
-    result: WebTaskResult | None = None
-    try:
-        page.goto(start_url, wait_until="domcontentloaded")
-        task_intro = (
-            f"Task: log in with the phone number {phone}. Find the login entry point, enter "
-            "the phone number, and request the OTP/verification code. Once the page is "
-            "waiting on that code, call ready_for_review with a short note (e.g. \"OTP sent "
-            "to your phone\") - do not attempt to guess or enter a code yourself.\n\n"
-            f"Starting URL: {start_url}\n\n"
-        )
-        result = _drive(page, client, [], task_intro, max_steps)
-        if result.paused:
-            result.provider_session_id = provider_session_id
-            result.context_id = context_id
-            result.live_view_url = live_view_url
-        return result
-    finally:
-        keep_open = result is not None and result.paused
-        if not keep_open:
-            browser.close()
-            p.stop()
+    page.goto(start_url, wait_until="domcontentloaded")
+    # Deliberately not closed - see docstring. Local resources are released whenever this
+    # process/object is garbage collected; the remote Browserbase session is unaffected
+    # either way, same reasoning as the "leave it open" path in run_web_task.
+    return WebTaskResult(
+        "Log in on the page that opens, then let me know.",
+        paused=True,
+        context_id=context_id,
+        provider_session_id=provider_session_id,
+        live_view_url=live_view_url,
+    )
 
 
-def complete_login(session, otp: str) -> WebTaskResult:
-    """Resume a login paused on an OTP, now that the user has replied with the code over
-    WhatsApp. Success is judged the same way as any other web_action task - the model's own
-    "done" call, only made once it can see a page that's actually behind login - not the fact
-    that a code was submitted. Callers should check result.failed before trusting result as a
-    real login (see app/web_action_sessions.py::finish_login's caller)."""
+def verify_login(session) -> WebTaskResult:
+    """Resume a login session after the user says (via the "I'm logged in" WhatsApp button)
+    that they've finished logging in manually - and actually check, rather than take their
+    word for it. Success is judged the same way as any other web_action task: the model's own
+    "done" call, only made once it can see a page that's actually behind login. Callers should
+    check result.failed before trusting this as a real login (see
+    app/web_action_sessions.py::finish_login's caller)."""
     task_intro = (
-        f"The user just provided this verification code: {otp.strip()}\n\n"
-        "Enter it and continue. Only call done once you land on a page that's clearly behind "
-        "login (an account page, order history, a name/profile shown) - name what confirmed "
-        "it. If the code is rejected or you're still stuck on a login/verification page, call "
-        "fail with what you saw. Call ready_for_review again only if a further field only the "
-        "user could fill comes up.\n\n"
+        "The user says they've just logged in manually in this same browser. Look at the "
+        "current page: if it's clearly behind login (an account page, order history, a "
+        "name/profile shown), call done and name what confirmed it. If it still looks like a "
+        "login/OTP/verification page, call fail with what you see - do not guess or wait.\n\n"
     )
     return _reconnect_and_drive(session, task_intro)
 

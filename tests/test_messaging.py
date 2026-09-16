@@ -333,33 +333,30 @@ def test_process_inbound_treats_a_reply_as_the_otp_when_a_session_is_awaiting_on
     assert refreshed.status == "confirmed"
 
 
-def test_process_inbound_treats_a_login_otp_reply_and_connects_swiggy_on_success(monkeypatch, db, user):
+def test_process_inbound_button_verifies_and_connects_swiggy_on_a_real_login(monkeypatch, db, user):
     from app.integrations import web_action
     from app.integrations.web_action import WebTaskResult
     from app.models import User, WebActionSession
-    from app.web_action_sessions import create_pending_session, mark_awaiting_otp
+    from app.web_action_sessions import create_pending_session
 
     user.phone = "+15550001111"
     db.commit()
-    session, _token = create_pending_session(
+    session, token = create_pending_session(
         db, user.id, task="connect Swiggy", context_id="ctx_new", kind="login"
     )
-    mark_awaiting_otp(db, session)
 
     monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
-    captured_otp = []
-
-    def fake_complete_login(s, otp):
-        captured_otp.append(otp)
-        return WebTaskResult("Landed on the account page.")
-
-    monkeypatch.setattr(web_action, "complete_login", fake_complete_login)
+    monkeypatch.setattr(
+        web_action, "verify_login",
+        lambda s: WebTaskResult("Landed on the account page."),
+    )
     sent = []
     monkeypatch.setattr(messaging, "send_on_channel", lambda *a, **k: sent.append(a))
 
-    messaging.process_inbound("+15550001111", "482913", "meta_whatsapp")
+    messaging.process_inbound_button(
+        "+15550001111", f"{messaging.CONFIRM_LOGIN_PREFIX}{token}", "meta_whatsapp"
+    )
 
-    assert captured_otp == ["482913"]
     assert sent == [("+15550001111", "Swiggy's connected - go ahead and ask me to order again.", "meta_whatsapp")]
     refreshed = db.get(WebActionSession, session.id)
     assert refreshed.status == "confirmed"
@@ -367,30 +364,34 @@ def test_process_inbound_treats_a_login_otp_reply_and_connects_swiggy_on_success
     assert refreshed_user.swiggy_context_id == "ctx_new"
 
 
-def test_process_inbound_login_otp_failure_does_not_persist_the_context(monkeypatch, db, user):
+def test_process_inbound_button_does_not_connect_swiggy_on_a_premature_login_tap(monkeypatch, db, user):
+    """The bug this guards: a user tapping "I'm logged in" before actually logging in must
+    not get treated as connected - verify_login has to actually check the page."""
     from app.integrations import web_action
     from app.integrations.web_action import WebTaskResult
     from app.models import User, WebActionSession
-    from app.web_action_sessions import create_pending_session, mark_awaiting_otp
+    from app.web_action_sessions import create_pending_session
 
     user.phone = "+15550001111"
     db.commit()
-    session, _token = create_pending_session(
+    session, token = create_pending_session(
         db, user.id, task="connect Swiggy", context_id="ctx_new", kind="login"
     )
-    mark_awaiting_otp(db, session)
 
     monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
     monkeypatch.setattr(
-        web_action, "complete_login",
-        lambda s, otp: WebTaskResult("Could not finish: still on the login page.", failed=True),
+        web_action, "verify_login",
+        lambda s: WebTaskResult("Could not finish: still on the login page.", failed=True),
     )
     sent = []
     monkeypatch.setattr(messaging, "send_on_channel", lambda *a, **k: sent.append(a))
 
-    messaging.process_inbound("+15550001111", "000000", "meta_whatsapp")
+    messaging.process_inbound_button(
+        "+15550001111", f"{messaging.CONFIRM_LOGIN_PREFIX}{token}", "meta_whatsapp"
+    )
 
-    assert sent == [("+15550001111", "Couldn't confirm the Swiggy login - ask me to order again to retry.", "meta_whatsapp")]
+    assert len(sent) == 1
+    assert "Couldn't confirm" in sent[0][1]
     refreshed = db.get(WebActionSession, session.id)
     assert refreshed.status == "failed"
     refreshed_user = db.get(User, user.id)
