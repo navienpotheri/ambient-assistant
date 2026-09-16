@@ -284,7 +284,7 @@ class WebActionSession(Base):
     provider_session_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     live_view_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     task: Mapped[str] = mapped_column(Text, default="")
-    # awaiting_confirmation | confirmed | expired | failed
+    # awaiting_confirmation | awaiting_otp | confirmed | expired | failed
     status: Mapped[str] = mapped_column(String(24), default="awaiting_confirmation")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

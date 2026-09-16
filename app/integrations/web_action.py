@@ -288,11 +288,12 @@ def run_web_task(
             p.stop()
 
 
-def confirm_and_pay(session) -> str:
-    """Reconnect to a paused WebActionSession's Browserbase session and drive it to
-    completion - the "Confirm & Pay" button tap resuming after cart review. Requires
-    Browserbase (there is nothing to reconnect to in local-Playwright mode, which never
-    produces a resumable session in the first place)."""
+def _reconnect_and_drive(session, task_intro: str) -> WebTaskResult:
+    """Reconnect to a paused WebActionSession's Browserbase session and run one more leg of
+    the drive loop. Shared by confirm_and_pay (resuming after the cart-review tap) and
+    submit_otp (resuming again after the user supplies a verification code) - both are "pick
+    up this same session and do one more thing" operations, just with a different task.
+    Requires Browserbase; local-Playwright mode never produces a resumable session."""
     if not settings.browserbase_api_key or not session.provider_session_id:
         raise WebActionUnavailable("No resumable browser session for this order.")
 
@@ -318,21 +319,37 @@ def confirm_and_pay(session) -> str:
         result: WebTaskResult | None = None
         try:
             page = browser.contexts[0].pages[0]
-            task_intro = (
-                "Task: complete the checkout for the cart already in this browser and place "
-                "the order, using whatever payment method is already available on this page "
-                "(a saved card/UPI, or the site's own payment step). Call done once the order "
-                "is placed, including any confirmation code shown.\n\n"
-            )
             result = _drive(page, client, [], task_intro, max_steps)
-            if result.paused:
-                # Hit something the user has to do themselves (an OTP prompt is the common
-                # case) - leave the browser open rather than closing it out from under them;
-                # they finish the rest by hand in the same live view, no further automated
-                # resume needed after this.
-                note = result.outcome or "One more step needed"
-                return f"{note} - finish it here: {session.live_view_url}"
-            return result.outcome
+            return result
         finally:
+            # Left open only when paused again (e.g. a second verification step) - closed
+            # for both a real completion and an unresumable error, same as run_web_task.
             if result is None or not result.paused:
                 browser.close()
+
+
+def confirm_and_pay(session) -> WebTaskResult:
+    """Resume after the "Confirm & Pay" WhatsApp button tap - drive checkout to completion,
+    or pause again (e.g. an OTP prompt) via the same ready_for_review mechanic as the initial
+    cart review. Callers should branch on the returned result.paused, not string-match the
+    outcome text."""
+    task_intro = (
+        "Task: complete the checkout for the cart already in this browser and place "
+        "the order, using whatever payment method is already available on this page "
+        "(a saved card/UPI, or the site's own payment step). Call done once the order "
+        "is placed, including any confirmation code shown.\n\n"
+    )
+    return _reconnect_and_drive(session, task_intro)
+
+
+def submit_otp(session, otp: str) -> WebTaskResult:
+    """Resume a session paused on an OTP/verification prompt, now that the user has replied
+    with the code over WhatsApp. May pause again (a second verification step, or a fresh
+    ready_for_review) - callers should handle result.paused the same way as confirm_and_pay's."""
+    task_intro = (
+        f"The user just provided this verification code: {otp.strip()}\n\n"
+        "Enter it into the field that's waiting for it and continue. Call done once the "
+        "order is placed, including any confirmation code shown - or call ready_for_review "
+        "again if something else the user needs to handle comes up.\n\n"
+    )
+    return _reconnect_and_drive(session, task_intro)

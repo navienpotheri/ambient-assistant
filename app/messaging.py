@@ -73,6 +73,16 @@ def process_inbound(from_raw: str, body: str, channel: str) -> None:
             return
         user.last_inbound_at = datetime.now(timezone.utc)
         db.commit()
+
+        otp_session = _get_awaiting_otp_session(db, user.id)
+        if otp_session is not None:
+            # A prompt/response pair, not a fresh conversational turn - we explicitly asked
+            # for a code a moment ago (see _handle_web_action_result), so this reply is
+            # treated as the answer to that specific question, not routed through the
+            # general agent loop where it could be misread as an unrelated request.
+            send_on_channel(from_number, _submit_otp_and_report(db, otp_session, body), channel)
+            return
+
         reply = handle_message(db, user_id=user.id, text=body, channel=channel)
         send_on_channel(from_number, reply, channel)
     except Exception:
@@ -85,6 +95,42 @@ def process_inbound(from_raw: str, body: str, channel: str) -> None:
 
 
 CONFIRM_PAY_PREFIX = "confirm_pay:"
+
+
+def _get_awaiting_otp_session(db, user_id: int):
+    from app.web_action_sessions import get_awaiting_otp_session
+
+    return get_awaiting_otp_session(db, user_id)
+
+
+def _handle_web_action_result(db, session, result) -> str:
+    """Update a WebActionSession from a confirm_and_pay/submit_otp result and build the
+    message to send back. `result.paused` means another prompt/response round is needed
+    (e.g. a second verification step) - anything else means it's resolved, one way or
+    another."""
+    from app.web_action_sessions import mark_awaiting_otp
+
+    if result.paused:
+        mark_awaiting_otp(db, session)
+        note = result.outcome or "One more step needed"
+        return f"{note} - just reply with it here."
+    session.status = "confirmed"
+    session.confirmed_at = datetime.now(timezone.utc)
+    db.commit()
+    return result.outcome
+
+
+def _submit_otp_and_report(db, session, otp_text: str) -> str:
+    from app.integrations import web_action
+
+    try:
+        result = web_action.submit_otp(session, otp_text)
+    except Exception:
+        log.exception("submit_otp failed for session %s", session.id)
+        session.status = "failed"
+        db.commit()
+        return "Something went wrong completing that order on my end - check Swiggy directly."
+    return _handle_web_action_result(db, session, result)
 
 
 def process_inbound_button(from_raw: str, button_id: str, channel: str) -> None:
@@ -115,14 +161,13 @@ def process_inbound_button(from_raw: str, button_id: str, channel: str) -> None:
             )
             return
         try:
-            outcome = web_action.confirm_and_pay(session)
-            session.status = "confirmed"
-            session.confirmed_at = datetime.now(timezone.utc)
+            result = web_action.confirm_and_pay(session)
+            outcome = _handle_web_action_result(db, session, result)
         except Exception:
             log.exception("confirm_and_pay failed for session %s", session.id)
             session.status = "failed"
+            db.commit()
             outcome = "Something went wrong completing that order on my end - check Swiggy directly."
-        db.commit()
         send_on_channel(from_number, outcome, channel)
     except Exception:
         log.exception("failed handling %s button from %s", channel, from_raw)

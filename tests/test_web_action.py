@@ -278,7 +278,10 @@ class _FakeBrowserbaseClient:
 
 
 def _fake_confirm_pay_session(**kw):
-    defaults = dict(provider_session_id="sess_1", live_view_url="https://browserbase.com/sessions/sess_1")
+    defaults = {
+        "provider_session_id": "sess_1",
+        "live_view_url": "https://browserbase.com/sessions/sess_1",
+    }
     defaults.update(kw)
     return _Block(**defaults)
 
@@ -298,9 +301,10 @@ def test_confirm_and_pay_closes_the_browser_on_a_completed_order(monkeypatch):
         ),
     )
 
-    outcome = web_action.confirm_and_pay(_fake_confirm_pay_session())
+    result = web_action.confirm_and_pay(_fake_confirm_pay_session())
 
-    assert outcome == "Order placed! Code FOOD-9X."
+    assert result.outcome == "Order placed! Code FOOD-9X."
+    assert result.paused is False
     assert fake_browser.closed is True
 
 
@@ -320,8 +324,33 @@ def test_confirm_and_pay_leaves_the_browser_open_when_an_otp_is_needed(monkeypat
     )
     session = _fake_confirm_pay_session(live_view_url="https://browserbase.com/sessions/sess_1")
 
-    outcome = web_action.confirm_and_pay(session)
+    result = web_action.confirm_and_pay(session)
 
-    assert "Enter the OTP sent to your phone" in outcome
-    assert "https://browserbase.com/sessions/sess_1" in outcome
+    assert result.paused is True
+    assert "Enter the OTP sent to your phone" in result.outcome
     assert fake_browser.closed is False
+
+
+def test_submit_otp_reconnects_and_reports_the_outcome(monkeypatch):
+    monkeypatch.setattr(web_action.settings, "browserbase_api_key", "bb_test_key")
+    fake_browser = _FakeBrowser()
+    monkeypatch.setattr(
+        "playwright.sync_api.sync_playwright", lambda: _FakePlaywrightCtx(fake_browser)
+    )
+    monkeypatch.setattr("browserbase.Browserbase", _FakeBrowserbaseClient)
+    monkeypatch.setattr(web_action, "_anthropic_client", lambda: object())
+    captured_intro = []
+
+    def fake_drive(page, client, messages, intro, max_steps):
+        captured_intro.append(intro)
+        return web_action.WebTaskResult("Order placed! Code FOOD-9X.")
+
+    monkeypatch.setattr(web_action, "_drive", fake_drive)
+    session = _fake_confirm_pay_session()
+
+    result = web_action.submit_otp(session, "482913")
+
+    assert result.outcome == "Order placed! Code FOOD-9X."
+    assert result.paused is False
+    assert fake_browser.closed is True
+    assert "482913" in captured_intro[0]

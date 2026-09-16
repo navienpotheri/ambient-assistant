@@ -69,3 +69,29 @@ def get_pending_session(db: Session, raw_token: str) -> WebActionSession | None:
         db.commit()
         return None
     return session
+
+
+def get_awaiting_otp_session(db: Session, user_id: int) -> WebActionSession | None:
+    """The session a user's *next plain-text reply* should be treated as the answer to - the
+    prompt/response pairing that avoids ambiguity: only set once we've actually asked for a
+    code (see mark_awaiting_otp), and cleared the moment it's resolved either way."""
+    session = db.scalar(
+        select(WebActionSession)
+        .where(WebActionSession.user_id == user_id, WebActionSession.status == "awaiting_otp")
+        .order_by(WebActionSession.id.desc())
+    )
+    if session is None:
+        return None
+    if _aware(session.expires_at) < datetime.now(timezone.utc):
+        session.status = "expired"
+        db.commit()
+        return None
+    return session
+
+
+def mark_awaiting_otp(db: Session, session: WebActionSession) -> None:
+    """Transition to awaiting_otp and give the user a fresh window to reply - time already
+    spent on cart review and the Confirm & Pay round trip shouldn't eat into it."""
+    session.status = "awaiting_otp"
+    session.expires_at = datetime.now(timezone.utc) + timedelta(minutes=TOKEN_TTL_MINUTES)
+    db.commit()

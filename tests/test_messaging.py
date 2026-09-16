@@ -213,6 +213,7 @@ def test_process_inbound_button_ignores_an_unrecognized_prefix(monkeypatch, db):
 
 def test_process_inbound_button_confirms_and_pays_for_a_valid_session(monkeypatch, db, user):
     from app.integrations import web_action
+    from app.integrations.web_action import WebTaskResult
     from app.web_action_sessions import create_pending_session
 
     user.phone = "+15550001111"
@@ -220,7 +221,10 @@ def test_process_inbound_button_confirms_and_pays_for_a_valid_session(monkeypatc
     session, token = create_pending_session(db, user.id, task="order pad thai")
 
     monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
-    monkeypatch.setattr(web_action, "confirm_and_pay", lambda s: "Order placed! Code FOOD-9X.")
+    monkeypatch.setattr(
+        web_action, "confirm_and_pay",
+        lambda s: WebTaskResult("Order placed! Code FOOD-9X."),
+    )
     sent = []
     monkeypatch.setattr(messaging, "send_on_channel", lambda *a, **k: sent.append(a))
 
@@ -263,6 +267,84 @@ def test_process_inbound_button_reports_failure_without_crashing(monkeypatch, db
 
     refreshed = db.get(WebActionSession, session.id)
     assert refreshed.status == "failed"
+
+
+def test_process_inbound_button_asks_for_an_otp_when_confirm_and_pay_pauses(monkeypatch, db, user):
+    from app.integrations import web_action
+    from app.integrations.web_action import WebTaskResult
+    from app.models import WebActionSession
+    from app.web_action_sessions import create_pending_session
+
+    user.phone = "+15550001111"
+    db.commit()
+    session, token = create_pending_session(db, user.id, task="order pad thai")
+
+    monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
+    monkeypatch.setattr(
+        web_action, "confirm_and_pay",
+        lambda s: WebTaskResult("Enter the OTP sent to your phone", paused=True),
+    )
+    sent = []
+    monkeypatch.setattr(messaging, "send_on_channel", lambda *a, **k: sent.append(a))
+
+    messaging.process_inbound_button(
+        "+15550001111", f"{messaging.CONFIRM_PAY_PREFIX}{token}", "meta_whatsapp"
+    )
+
+    assert len(sent) == 1
+    assert "Enter the OTP sent to your phone" in sent[0][1]
+    refreshed = db.get(WebActionSession, session.id)
+    assert refreshed.status == "awaiting_otp"
+
+
+def test_process_inbound_treats_a_reply_as_the_otp_when_a_session_is_awaiting_one(monkeypatch, db, user):
+    from app.integrations import web_action
+    from app.integrations.web_action import WebTaskResult
+    from app.models import WebActionSession
+    from app.web_action_sessions import create_pending_session, mark_awaiting_otp
+
+    user.phone = "+15550001111"
+    db.commit()
+    session, _token = create_pending_session(db, user.id, task="order pad thai")
+    mark_awaiting_otp(db, session)
+
+    monkeypatch.setattr(messaging.settings, "validate_twilio_signature", False)
+    monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
+    captured_otp = []
+
+    def fake_submit_otp(s, otp):
+        captured_otp.append(otp)
+        return WebTaskResult("Order placed! Code FOOD-9X.")
+
+    monkeypatch.setattr(web_action, "submit_otp", fake_submit_otp)
+    handle_message_called = []
+    monkeypatch.setattr(
+        messaging, "handle_message", lambda *a, **k: handle_message_called.append(1)
+    )
+    sent = []
+    monkeypatch.setattr(messaging, "send_on_channel", lambda *a, **k: sent.append(a))
+
+    messaging.process_inbound("+15550001111", "482913", "meta_whatsapp")
+
+    assert captured_otp == ["482913"]
+    assert handle_message_called == []  # never fell through to the general agent loop
+    assert sent == [("+15550001111", "Order placed! Code FOOD-9X.", "meta_whatsapp")]
+    refreshed = db.get(WebActionSession, session.id)
+    assert refreshed.status == "confirmed"
+
+
+def test_process_inbound_without_an_awaiting_otp_session_uses_the_normal_agent_loop(monkeypatch, db, user):
+    user.phone = "+15550001111"
+    db.commit()
+
+    monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
+    monkeypatch.setattr(messaging, "handle_message", lambda *a, **k: "a normal reply")
+    sent = []
+    monkeypatch.setattr(messaging, "send_on_channel", lambda *a, **k: sent.append(a))
+
+    messaging.process_inbound("+15550001111", "what's on my calendar?", "meta_whatsapp")
+
+    assert sent == [("+15550001111", "a normal reply", "meta_whatsapp")]
 
 
 def test_process_inbound_button_rejects_an_expired_or_unknown_token(monkeypatch, db, user):
