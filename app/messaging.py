@@ -95,7 +95,6 @@ def process_inbound(from_raw: str, body: str, channel: str) -> None:
 
 
 CONFIRM_PAY_PREFIX = "confirm_pay:"
-CONFIRM_LOGIN_PREFIX = "confirm_login:"
 
 
 def _get_awaiting_otp_session(db, user_id: int):
@@ -121,8 +120,38 @@ def _handle_web_action_result(db, session, result) -> str:
     return result.outcome
 
 
+def _handle_login_result(db, session, user, result) -> str:
+    """Same prompt/response shape as _handle_web_action_result, but success means actually
+    persisting the connection (see web_action.complete_login: a "done" call only happens once
+    the model can see a page that's provably behind login) rather than just marking confirmed
+    - and a genuine failure (result.failed) must not persist a bad context."""
+    from app.web_action_sessions import finish_login, mark_awaiting_otp
+
+    if result.paused:
+        mark_awaiting_otp(db, session)
+        note = result.outcome or "One more step needed"
+        return f"{note} - just reply with it here."
+    if result.failed:
+        session.status = "failed"
+        db.commit()
+        return "Couldn't confirm the Swiggy login - ask me to order again to retry."
+    finish_login(db, session, user)
+    return "Swiggy's connected - go ahead and ask me to order again."
+
+
 def _submit_otp_and_report(db, session, otp_text: str) -> str:
     from app.integrations import web_action
+
+    if session.kind == "login":
+        try:
+            result = web_action.complete_login(session, otp_text)
+        except Exception:
+            log.exception("complete_login failed for session %s", session.id)
+            session.status = "failed"
+            db.commit()
+            return "Something went wrong confirming that Swiggy login on my end - try again shortly."
+        user = db.get(User, session.user_id)
+        return _handle_login_result(db, session, user, result)
 
     try:
         result = web_action.submit_otp(session, otp_text)
@@ -135,28 +164,25 @@ def _submit_otp_and_report(db, session, otp_text: str) -> str:
 
 
 def process_inbound_button(from_raw: str, button_id: str, channel: str) -> None:
-    """Background task for a tapped WhatsApp Reply Button - "Confirm & Pay" (a built cart) or
-    "I'm logged in" (the one-time Swiggy connect). Routes straight to resolving the matching
-    WebActionSession rather than through the normal agent loop, since this is a deterministic
-    action tied to a specific prior session, not a fresh natural-language request."""
+    """Background task for a tapped WhatsApp Reply Button - currently just "Confirm & Pay" on
+    a built cart (the Swiggy login handoff is a text OTP prompt/response now, not a button -
+    see _submit_otp_and_report). Routes straight to resolving the matching WebActionSession
+    rather than through the normal agent loop, since this is a deterministic action tied to a
+    specific prior session, not a fresh natural-language request."""
     from app.web_action_sessions import get_pending_session
 
-    if button_id.startswith(CONFIRM_PAY_PREFIX):
-        kind, prefix = "cart_review", CONFIRM_PAY_PREFIX
-    elif button_id.startswith(CONFIRM_LOGIN_PREFIX):
-        kind, prefix = "login", CONFIRM_LOGIN_PREFIX
-    else:
+    if not button_id.startswith(CONFIRM_PAY_PREFIX):
         log.warning("unrecognized button id on %s: %r", channel, button_id)
         return
 
     from_number = _bare(from_raw)
-    raw_token = button_id[len(prefix):]
+    raw_token = button_id[len(CONFIRM_PAY_PREFIX):]
     db = SessionLocal()
     try:
         user = user_for_phone(db, from_number)
         if user is None:
             return
-        session = get_pending_session(db, raw_token, kind=kind)
+        session = get_pending_session(db, raw_token, kind="cart_review")
         if session is None or session.user_id != user.id:
             send_on_channel(
                 from_number,
@@ -164,10 +190,7 @@ def process_inbound_button(from_raw: str, button_id: str, channel: str) -> None:
                 channel,
             )
             return
-        if kind == "login":
-            outcome = _finish_login_and_report(db, session, user)
-        else:
-            outcome = _confirm_and_pay_and_report(db, session)
+        outcome = _confirm_and_pay_and_report(db, session)
         send_on_channel(from_number, outcome, channel)
     except Exception:
         log.exception("failed handling %s button from %s", channel, from_raw)
@@ -186,13 +209,6 @@ def _confirm_and_pay_and_report(db, session) -> str:
         db.commit()
         return "Something went wrong completing that order on my end - check Swiggy directly."
     return _handle_web_action_result(db, session, result)
-
-
-def _finish_login_and_report(db, session, user) -> str:
-    from app.web_action_sessions import finish_login
-
-    finish_login(db, session, user)
-    return "Swiggy's connected - go ahead and ask me to order again."
 
 
 def process_inbound_slack(team_id: str, channel: str, body: str) -> None:

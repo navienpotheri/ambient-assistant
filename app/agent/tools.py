@@ -595,40 +595,47 @@ def _send_cart_for_review(ctx: ToolContext, result, *, task: str) -> str:
 
 
 def _start_swiggy_login(ctx: ToolContext, user) -> str:
-    """First-time (or re-auth) Swiggy connect: open a fresh login page for the user, send
-    them the link plus an "I'm logged in" button. See app/messaging.py::process_inbound_button
-    for the confirm_login: tap handler, and app/web_action_sessions.py::finish_login for what
-    happens once they confirm."""
+    """First-time (or re-auth) Swiggy connect: drive the login form as far as automation
+    allows (phone number, request OTP), then ask for the code over WhatsApp - same
+    prompt/response pattern as a payment OTP, not a button tap. See
+    app/messaging.py::_submit_otp_and_report's kind == "login" branch for what handles the
+    reply, and app/web_action_sessions.py::finish_login for what actually persists the
+    connection once the agent verifies it."""
     from app.integrations import meta_whatsapp, web_action
-    from app.web_action_sessions import create_pending_session
+    from app.web_action_sessions import create_pending_session, mark_awaiting_otp
 
     if not user.phone:
         return "Can't connect Swiggy without a WhatsApp number on file."
 
     try:
-        context_id, provider_session_id, live_view_url = web_action.start_login(
-            _site_url(_CATEGORY_SITES["food_delivery"])
-        )
+        result = web_action.start_login(_site_url(_CATEGORY_SITES["food_delivery"]), user.phone)
     except web_action.WebActionUnavailable as exc:
         return f"Can't do that right now: {exc}"
 
-    _, raw_token = create_pending_session(
+    if not result.paused:
+        return f"Couldn't start connecting to Swiggy: {result.outcome}"
+
+    session, _raw_token = create_pending_session(
         ctx.db,
         ctx.user_id,
         task="connect Swiggy",
-        context_id=context_id,
-        provider_session_id=provider_session_id,
-        live_view_url=live_view_url,
+        context_id=result.context_id,
+        provider_session_id=result.provider_session_id,
+        live_view_url=result.live_view_url,
         kind="login",
     )
-    meta_whatsapp.send_button_message(
-        user.phone,
-        f"You're not connected to Swiggy yet - tap to log in, then let me know: {live_view_url}",
-        [(f"confirm_login:{raw_token}", "I'm logged in")],
-    )
+    mark_awaiting_otp(ctx.db, session)
+    body = result.outcome or "Enter the OTP sent to your phone to connect Swiggy."
+    if result.live_view_url:
+        body += f"\n\n(If anything looks off, you can also watch here: {result.live_view_url})"
+    try:
+        meta_whatsapp.send_message(user.phone, body)
+    except Exception:  # noqa: BLE001 - the session still exists; tell the model, don't crash
+        log.exception("failed to send login-OTP prompt for session %s", session.id)
+        return f"{result.outcome} (couldn't send the message - let the user know directly)"
     return (
-        "Not connected to Swiggy yet - sent a link to log in. Once they've done that and "
-        "tapped the confirm button, ask them to repeat the order."
+        "Not connected to Swiggy yet - asked the user for the login code on WhatsApp. Tell "
+        "them to check WhatsApp and reply there, then ask again once they've confirmed."
     )
 
 

@@ -102,6 +102,9 @@ class WebTaskResult:
     # True only for a "ready_for_review" stop - tells run_web_task to leave the browser open
     # (Browserbase mode) instead of closing it, so confirm_and_pay can resume the same page.
     paused: bool = False
+    # True only for a "fail" stop - distinguishes a genuine failure from "done" without
+    # string-matching the outcome text (both are non-paused).
+    failed: bool = False
     provider_session_id: str | None = None
     context_id: str | None = None
     live_view_url: str | None = None
@@ -135,16 +138,22 @@ def _anthropic_client():
     return anthropic.Anthropic(api_key=settings.anthropic_api_key)
 
 
+def _live_view_url(bb, session_id: str) -> str | None:
+    """The public, embeddable live-view URL for a session (SessionLiveURLs.debuggerFullscreenUrl)
+    - unlike https://www.browserbase.com/sessions/{id} (the dashboard page), this one needs no
+    login to *our* Browserbase account, which is what makes it safe to hand to an end user."""
+    try:
+        return bb.sessions.debug(session_id).debugger_fullscreen_url
+    except Exception:  # noqa: BLE001 - the session itself is still usable without a live view
+        log.exception("failed to fetch a live-view URL for session %s", session_id)
+        return None
+
+
 def _launch(p, *, context_id: str | None, headless: bool):
     """Acquire a browser+page. Returns (browser, page, context_id, provider_session_id,
     live_view_url) - the last three are None for local Playwright. `context_id` echoes back
     the input when given, or the freshly-created one when it wasn't - either way it's the id
     the caller should hang onto to reconnect later.
-
-    Browserbase specifics (session create, persistent context, live-view URL) are written to
-    match their documented Python SDK shape as of this writing, but haven't been exercised
-    against a real account yet - treat this as a spike to verify, not a settled integration,
-    the first time `settings.browserbase_api_key` is actually set.
     """
     if not settings.browserbase_api_key:
         browser = p.chromium.launch(headless=headless)
@@ -167,7 +176,7 @@ def _launch(p, *, context_id: str | None, headless: bool):
     page = browser.contexts[0].pages[0] if browser.contexts and browser.contexts[0].pages else (
         browser.contexts[0].new_page() if browser.contexts else browser.new_page()
     )
-    live_view_url = f"https://www.browserbase.com/sessions/{bb_session.id}"
+    live_view_url = _live_view_url(bb, bb_session.id)
     return browser, page, context_id, bb_session.id, live_view_url
 
 
@@ -205,7 +214,7 @@ def _drive(page, client, messages: list[dict], task_intro: str, max_steps: int) 
             _append_tool_result(messages, call.id, "ok")
             summary = act.get("summary") or ""
             if kind == "fail":
-                return WebTaskResult(f"Could not finish: {summary or 'no reason given'}")
+                return WebTaskResult(f"Could not finish: {summary or 'no reason given'}", failed=True)
             if kind == "done":
                 return WebTaskResult(summary or "Task complete.")
             try:
@@ -288,16 +297,16 @@ def run_web_task(
             p.stop()
 
 
-def start_login(start_url: str) -> tuple[str, str, str]:
-    """Open a fresh Browserbase session on a site's own login page, for the user to log into
-    themselves - no automation, Claude never drives or sees this page. Returns
-    (context_id, provider_session_id, live_view_url) to persist on a WebActionSession
-    (kind="login"). The session is deliberately left open: the user finishes logging in on
-    their own time via live_view_url, and once they confirm, app/web_action_sessions.py's
-    finish_login just records the (already-persisted, by Browserbase's own context.persist)
-    context id - there's nothing for this process to reconnect to or verify.
+def start_login(start_url: str, phone: str) -> WebTaskResult:
+    """Drive a site's own login form as far as automation can: open a fresh Browserbase
+    session, enter the user's phone number, and request the OTP - then stop, via the same
+    "ready_for_review" rule the SYSTEM_PROMPT already applies to any field only the user can
+    fill. The caller texts the user for the code and resumes with complete_login; nothing here
+    persists onto the user - a context is only trustworthy once complete_login's own "done"
+    call confirms the resulting page is actually behind login, not just because the user says
+    so (see app/web_action_sessions.py::finish_login's caller).
 
-    Requires Browserbase - there's no one for a human to hand a local-Playwright session to."""
+    Requires Browserbase - a fresh context needs somewhere persistent to reconnect to later."""
     if not settings.browserbase_api_key:
         raise WebActionUnavailable("Connecting an account needs Browserbase to be configured.")
 
@@ -308,22 +317,58 @@ def start_login(start_url: str) -> tuple[str, str, str]:
             "Playwright isn't installed. Run: pip install playwright && python -m playwright install chromium"
         ) from exc
 
+    client = _anthropic_client()
+    max_steps = settings.web_action_max_steps
+
     p = sync_playwright().start()
     browser, page, context_id, provider_session_id, live_view_url = _launch(
         p, context_id=None, headless=True
     )
-    page.goto(start_url, wait_until="domcontentloaded")
-    # Deliberately not closed - see docstring. Local resources are released whenever this
-    # process/object is garbage collected; the remote Browserbase session is unaffected
-    # either way, same reasoning as the "leave it open" path in run_web_task.
-    return context_id, provider_session_id, live_view_url
+    result: WebTaskResult | None = None
+    try:
+        page.goto(start_url, wait_until="domcontentloaded")
+        task_intro = (
+            f"Task: log in with the phone number {phone}. Find the login entry point, enter "
+            "the phone number, and request the OTP/verification code. Once the page is "
+            "waiting on that code, call ready_for_review with a short note (e.g. \"OTP sent "
+            "to your phone\") - do not attempt to guess or enter a code yourself.\n\n"
+            f"Starting URL: {start_url}\n\n"
+        )
+        result = _drive(page, client, [], task_intro, max_steps)
+        if result.paused:
+            result.provider_session_id = provider_session_id
+            result.context_id = context_id
+            result.live_view_url = live_view_url
+        return result
+    finally:
+        keep_open = result is not None and result.paused
+        if not keep_open:
+            browser.close()
+            p.stop()
+
+
+def complete_login(session, otp: str) -> WebTaskResult:
+    """Resume a login paused on an OTP, now that the user has replied with the code over
+    WhatsApp. Success is judged the same way as any other web_action task - the model's own
+    "done" call, only made once it can see a page that's actually behind login - not the fact
+    that a code was submitted. Callers should check result.failed before trusting result as a
+    real login (see app/web_action_sessions.py::finish_login's caller)."""
+    task_intro = (
+        f"The user just provided this verification code: {otp.strip()}\n\n"
+        "Enter it and continue. Only call done once you land on a page that's clearly behind "
+        "login (an account page, order history, a name/profile shown) - name what confirmed "
+        "it. If the code is rejected or you're still stuck on a login/verification page, call "
+        "fail with what you saw. Call ready_for_review again only if a further field only the "
+        "user could fill comes up.\n\n"
+    )
+    return _reconnect_and_drive(session, task_intro)
 
 
 def _reconnect_and_drive(session, task_intro: str) -> WebTaskResult:
     """Reconnect to a paused WebActionSession's Browserbase session and run one more leg of
-    the drive loop. Shared by confirm_and_pay (resuming after the cart-review tap) and
-    submit_otp (resuming again after the user supplies a verification code) - both are "pick
-    up this same session and do one more thing" operations, just with a different task.
+    the drive loop. Shared by confirm_and_pay (resuming after the cart-review tap), submit_otp
+    (resuming a payment OTP), and complete_login (resuming a login OTP) - all are "pick up
+    this same session and do one more thing" operations, just with a different task.
     Requires Browserbase; local-Playwright mode never produces a resumable session."""
     if not settings.browserbase_api_key or not session.provider_session_id:
         raise WebActionUnavailable("No resumable browser session for this order.")
