@@ -228,3 +228,100 @@ def test_confirm_and_pay_requires_browserbase():
 
     with pytest.raises(web_action.WebActionUnavailable):
         web_action.confirm_and_pay(_FakeSession())
+
+
+class _FakePage:
+    pass
+
+
+class _FakeContext:
+    def __init__(self):
+        self.pages = [_FakePage()]
+
+
+class _FakeBrowser:
+    def __init__(self):
+        self.contexts = [_FakeContext()]
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+class _FakeChromium:
+    def __init__(self, browser):
+        self._browser = browser
+
+    def connect_over_cdp(self, url):
+        return self._browser
+
+
+class _FakePlaywrightCtx:
+    def __init__(self, browser):
+        self.chromium = _FakeChromium(browser)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class _FakeSessions:
+    def retrieve(self, session_id):
+        return _Block(id=session_id, connect_url="ws://fake")
+
+
+class _FakeBrowserbaseClient:
+    def __init__(self, api_key):
+        self.sessions = _FakeSessions()
+
+
+def _fake_confirm_pay_session(**kw):
+    defaults = dict(provider_session_id="sess_1", live_view_url="https://browserbase.com/sessions/sess_1")
+    defaults.update(kw)
+    return _Block(**defaults)
+
+
+def test_confirm_and_pay_closes_the_browser_on_a_completed_order(monkeypatch):
+    monkeypatch.setattr(web_action.settings, "browserbase_api_key", "bb_test_key")
+    fake_browser = _FakeBrowser()
+    monkeypatch.setattr(
+        "playwright.sync_api.sync_playwright", lambda: _FakePlaywrightCtx(fake_browser)
+    )
+    monkeypatch.setattr("browserbase.Browserbase", _FakeBrowserbaseClient)
+    monkeypatch.setattr(web_action, "_anthropic_client", lambda: object())
+    monkeypatch.setattr(
+        web_action, "_drive",
+        lambda page, client, messages, intro, max_steps: web_action.WebTaskResult(
+            "Order placed! Code FOOD-9X."
+        ),
+    )
+
+    outcome = web_action.confirm_and_pay(_fake_confirm_pay_session())
+
+    assert outcome == "Order placed! Code FOOD-9X."
+    assert fake_browser.closed is True
+
+
+def test_confirm_and_pay_leaves_the_browser_open_when_an_otp_is_needed(monkeypatch):
+    monkeypatch.setattr(web_action.settings, "browserbase_api_key", "bb_test_key")
+    fake_browser = _FakeBrowser()
+    monkeypatch.setattr(
+        "playwright.sync_api.sync_playwright", lambda: _FakePlaywrightCtx(fake_browser)
+    )
+    monkeypatch.setattr("browserbase.Browserbase", _FakeBrowserbaseClient)
+    monkeypatch.setattr(web_action, "_anthropic_client", lambda: object())
+    monkeypatch.setattr(
+        web_action, "_drive",
+        lambda page, client, messages, intro, max_steps: web_action.WebTaskResult(
+            "Enter the OTP sent to your phone", paused=True
+        ),
+    )
+    session = _fake_confirm_pay_session(live_view_url="https://browserbase.com/sessions/sess_1")
+
+    outcome = web_action.confirm_and_pay(session)
+
+    assert "Enter the OTP sent to your phone" in outcome
+    assert "https://browserbase.com/sessions/sess_1" in outcome
+    assert fake_browser.closed is False

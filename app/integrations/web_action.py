@@ -45,6 +45,10 @@ Rules:
   checkout or payment yourself - once the cart is ready, call "ready_for_review" with a short
   summary of what's in it (items, price, any coupon applied). The user completes payment
   themselves; you are done once the cart is ready.
+- If you ever hit a field you cannot fill yourself - an OTP/verification code, a CVV you
+  were not given, a captcha, anything that only the user could know or complete - stop and
+  call "ready_for_review" with a short note of what's needed (e.g. "Enter the OTP sent to
+  your phone"). Never guess, and never wait/retry hoping it resolves itself.
 - If you are stuck or the task cannot be completed, call "fail" with the reason.
 - Prefer the first reasonable option; do not over-optimize.
 """
@@ -311,6 +315,7 @@ def confirm_and_pay(session) -> str:
         # documented shape as of this writing.
         bb_session = bb.sessions.retrieve(session.provider_session_id)
         browser = p.chromium.connect_over_cdp(bb_session.connect_url)
+        result: WebTaskResult | None = None
         try:
             page = browser.contexts[0].pages[0]
             task_intro = (
@@ -320,6 +325,14 @@ def confirm_and_pay(session) -> str:
                 "is placed, including any confirmation code shown.\n\n"
             )
             result = _drive(page, client, [], task_intro, max_steps)
+            if result.paused:
+                # Hit something the user has to do themselves (an OTP prompt is the common
+                # case) - leave the browser open rather than closing it out from under them;
+                # they finish the rest by hand in the same live view, no further automated
+                # resume needed after this.
+                note = result.outcome or "One more step needed"
+                return f"{note} - finish it here: {session.live_view_url}"
             return result.outcome
         finally:
-            browser.close()
+            if result is None or not result.paused:
+                browser.close()
