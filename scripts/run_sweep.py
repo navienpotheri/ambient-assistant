@@ -14,10 +14,12 @@ from app import models  # noqa: F401
 from app.db import Base, SessionLocal, engine
 from app.proactivity import run_sweep
 from app.proactivity.engine import check_due_reminders
+from app.sentry import init_sentry
 from app.users import get_or_create_owner
 
 
 def main() -> None:
+    init_sentry()
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="detect and decide, but don't send")
     ap.add_argument("--at", help="ISO timestamp to treat as 'now' (for testing meeting prep)")

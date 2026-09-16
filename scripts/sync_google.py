@@ -13,10 +13,12 @@ import argparse
 from app import models  # noqa: F401
 from app.db import Base, SessionLocal, engine
 from app.ingest.run import sync_user
+from app.sentry import init_sentry
 from app.users import get_or_create_owner
 
 
 def main() -> None:
+    init_sentry()
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-watches", action="store_true", help="don't register/renew push channels")
     args = ap.parse_args()
