@@ -235,15 +235,20 @@ def _drive(page, client, messages: list[dict], task_intro: str, max_steps: int) 
         prefix = task_intro if step == 0 and not messages else ""
         messages.append({"role": "user", "content": prefix + _describe(state)})
 
-        resp = client.messages.create(
-            model=settings.anthropic_model,
-            max_tokens=800,
-            output_config={"effort": "low"},
-            system=SYSTEM_PROMPT,
-            tools=[ACTION_TOOL],
-            tool_choice={"type": "tool", "name": "browser_action"},
-            messages=messages,
-        )
+        create_kwargs: dict = {
+            "model": settings.web_action_model,
+            "max_tokens": 800,
+            "system": SYSTEM_PROMPT,
+            "tools": [ACTION_TOOL],
+            "tool_choice": {"type": "tool", "name": "browser_action"},
+            "messages": messages,
+        }
+        if "haiku" not in settings.web_action_model:
+            # Confirmed live against the real API: Haiku 4.5 rejects output_config.effort
+            # outright ("This model does not support the effort parameter") - it's a
+            # Sonnet/Opus-only knob, not something every model accepts.
+            create_kwargs["output_config"] = {"effort": "low"}
+        resp = client.messages.create(**create_kwargs)
         messages.append({"role": "assistant", "content": resp.content})
 
         call = next((b for b in resp.content if getattr(b, "type", None) == "tool_use"), None)

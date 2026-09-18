@@ -27,6 +27,11 @@ class Settings(BaseSettings):
 
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-sonnet-5"
+    # The browser-driving step loop (app/integrations/web_action.py) already runs at
+    # effort="low" - it's a mechanical "pick one action from this numbered list" decision,
+    # not open-ended conversation, and a real order can easily take 15-35 of these calls. A
+    # cheap, fast model here matters a lot more for cost than for the main assistant.
+    web_action_model: str = "claude-haiku-4-5-20251001"
 
     # "google" syncs real Gmail/Calendar; "synthetic" runs on the seeded demo dataset.
     # Both read from the same timeline table.
