@@ -97,7 +97,10 @@ def handle_message(
         resp = client.messages.create(
             model=settings.anthropic_model,
             max_tokens=MAX_TOKENS,
-            system=system,
+            # The system prompt + full tool list (~3k tokens) is identical on every one of
+            # this loop's turns and across separate messages within the cache TTL - marking
+            # it cacheable means only the first call in a burst pays full price.
+            system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
             tools=TOOLS_SPEC + [WEB_SEARCH_TOOL],
             messages=messages,
         )

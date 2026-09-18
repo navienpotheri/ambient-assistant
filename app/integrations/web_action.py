@@ -252,7 +252,12 @@ def _drive(page, client, messages: list[dict], task_intro: str, max_steps: int) 
         create_kwargs: dict = {
             "model": settings.web_action_model,
             "max_tokens": 800,
-            "system": SYSTEM_PROMPT,
+            # Marked cacheable for when this grows past the model's minimum cacheable size
+            # (confirmed live: ~690 tokens today is under Haiku's threshold, so this is
+            # currently a no-op, not a real saving - harmless either way, and free once it's
+            # not) - the actual per-step savings here come from the Haiku model switch and
+            # the message-history cap, not caching.
+            "system": [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
             "tools": [ACTION_TOOL],
             "tool_choice": {"type": "tool", "name": "browser_action"},
             "messages": messages,

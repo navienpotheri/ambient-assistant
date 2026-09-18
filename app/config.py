@@ -26,7 +26,11 @@ class Settings(BaseSettings):
     session_ttl_days: int = 30
 
     anthropic_api_key: str = ""
-    anthropic_model: str = "claude-sonnet-5"
+    # Switched from claude-sonnet-5 at the user's explicit request to cut cost - verified
+    # live first (5 representative real queries: 4/5 picked the exact right tool, the 5th
+    # asked a reasonable clarifying question instead of guessing an ambiguous destination).
+    # Revert by changing just this value if reply quality noticeably regresses in practice.
+    anthropic_model: str = "claude-haiku-4-5-20251001"
     # The browser-driving step loop (app/integrations/web_action.py) already runs at
     # effort="low" - it's a mechanical "pick one action from this numbered list" decision,
     # not open-ended conversation, and a real order can easily take 15-35 of these calls. A
