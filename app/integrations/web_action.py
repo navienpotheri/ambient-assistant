@@ -61,8 +61,12 @@ Rules:
   set. If a location/address prompt appears at any point, fill it in before continuing.
 - If the same action (e.g. filling the same field) hasn't made progress after 2-3 tries, stop
   repeating it - call "fail" with what's blocking you instead of retrying indefinitely.
-- When the task is clearly complete (for example a confirmation page with a booking code),
-  call "done" with a short summary of the outcome, including any confirmation code.
+- Typing a search query or submitting a form often takes a moment before results show up. If
+  you don't see the result yet, use "wait" to pause and get a fresh snapshot rather than
+  guessing - never call "done" or "fail" just because the very next thing hasn't appeared yet.
+- When the task is clearly complete (for example a confirmation page with a booking code) -
+  not merely an action you expect will lead there - call "done" with a short summary of the
+  outcome, including any confirmation code.
 - If the task is to build a cart/order for the user to review before paying, do not attempt
   checkout or payment yourself - once the cart is ready, call "ready_for_review" with a short
   summary of what's in it (items, price, any coupon applied). The user completes payment
@@ -83,7 +87,7 @@ ACTION_TOOL = {
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["click", "fill", "done", "ready_for_review", "fail"],
+                "enum": ["click", "fill", "wait", "done", "ready_for_review", "fail"],
             },
             "ref": {"type": "integer", "description": "Element ref for click/fill."},
             "value": {"type": "string", "description": "Text to type for fill."},
@@ -260,6 +264,11 @@ def _drive(page, client, messages: list[dict], task_intro: str, max_steps: int) 
                 log.exception("failed to capture cart screenshot")
                 screenshot = None
             return WebTaskResult(summary or "Ready for review.", paused=True, screenshot=screenshot)
+
+        if kind == "wait":
+            page.wait_for_timeout(2000)
+            _append_tool_result(messages, call.id, "ok")
+            continue
 
         result_text = "ok"
         loc = page.locator(f'[data-aab-ref="{act.get("ref")}"]')

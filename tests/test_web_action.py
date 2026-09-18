@@ -189,6 +189,43 @@ def test_web_action_recovers_from_a_failed_action_without_malformed_pairing():
     assert code in outcome.outcome
 
 
+class WaitThenCorrectClient(ScriptedClient):
+    """Fires one "wait" action before resuming the real plan - exercises the wait branch,
+    which `continue`s straight to a fresh snapshot instead of falling through to the
+    click/fill handling (wait has no ref/value)."""
+
+    def __init__(self, plan, code):
+        super().__init__(plan, code)
+        self._waited = False
+
+    def create(self, **kwargs):
+        if not self._waited:
+            self._waited = True
+            _assert_valid_pairing(kwargs["messages"])
+            return self._resp("wait")
+        return super().create(**kwargs)
+
+
+def test_web_action_wait_action_pauses_then_the_plan_still_completes():
+    plan, code = PLANS["food"]
+    try:
+        outcome = web_action.run_web_task(
+            "complete the food flow",
+            _uri("food"),
+            client=WaitThenCorrectClient(plan, code),
+            headless=True,
+            max_steps=20,
+        )
+    except web_action.WebActionUnavailable as exc:
+        pytest.skip(str(exc))
+    except Exception as exc:  # noqa: BLE001
+        if "playwright install" in str(exc).lower() or "executable doesn't exist" in str(exc).lower():
+            pytest.skip(f"Chromium not available: {exc}")
+        raise
+
+    assert code in outcome.outcome
+
+
 class ReadyForReviewClient(ScriptedClient):
     """Stops with ready_for_review right after the cart is built, instead of completing
     checkout - the path the real Swiggy flow will use so the human confirms payment."""
