@@ -218,6 +218,12 @@ def _launch(p, *, context_id: str | None, headless: bool):
 def _drive(page, client, messages: list[dict], task_intro: str, max_steps: int) -> WebTaskResult:
     """Run the step loop against an already-open `page`, starting from `messages` (empty for
     a fresh task, or pre-seeded when resuming a session for confirm_and_pay)."""
+    # A deterministic backstop against cyclical thrashing (e.g. click A, click B, wait, click
+    # A, click B, wait, ...) - the model rarely notices it's repeating itself when the cycle
+    # involves more than one element, so SYSTEM_PROMPT's "stop after 2-3 tries" instruction
+    # alone doesn't catch it (confirmed live: a real order cycled the same two refs 6 times
+    # before hitting the step limit). Tracks (action, ref) pairs across a short recent window.
+    recent_actions: list[tuple] = []
     for step in range(max_steps):
         state = page.evaluate(_SNAPSHOT_JS)
         if step == 0 and not messages and not state["elements"]:
@@ -247,6 +253,19 @@ def _drive(page, client, messages: list[dict], task_intro: str, max_steps: int) 
         act = dict(call.input)
         log.info("web_action step %s: %s", step, json.dumps(act))
         kind = act.get("action")
+
+        if kind in ("click", "fill"):
+            fingerprint = (kind, act.get("ref"))
+            if recent_actions.count(fingerprint) >= 2:
+                # This would be the 3rd time in the recent window - force a stop rather than
+                # let the model spend the rest of the step budget cycling.
+                _append_tool_result(messages, call.id, "ok")
+                return WebTaskResult(
+                    f"Stuck repeating {kind} on the same element without making progress.",
+                    failed=True,
+                )
+            recent_actions.append(fingerprint)
+            del recent_actions[:-10]
 
         # Every tool_use gets exactly one tool_result, appended right after we know the real
         # outcome - never a pre-emptive "ok" followed by a contradicting message if the action

@@ -189,6 +189,42 @@ def test_web_action_recovers_from_a_failed_action_without_malformed_pairing():
     assert code in outcome.outcome
 
 
+class CyclingClient(ScriptedClient):
+    """Alternates forever between two refs and never converges - simulates a stuck
+    oscillation (e.g. a modal that reopens on the next click) rather than a single action
+    repeated in place, which is the case SYSTEM_PROMPT's own "stop after 2-3 tries"
+    instruction can't reliably self-detect."""
+
+    def __init__(self):
+        super().__init__([], "")
+        self._toggle = False
+
+    def create(self, **kwargs):
+        _assert_valid_pairing(kwargs["messages"])
+        self._toggle = not self._toggle
+        return self._resp("click", ref=(1 if self._toggle else 2))
+
+
+def test_web_action_stops_a_repeating_click_cycle_before_the_step_limit():
+    try:
+        outcome = web_action.run_web_task(
+            "complete the food flow",
+            _uri("food"),
+            client=CyclingClient(),
+            headless=True,
+            max_steps=20,
+        )
+    except web_action.WebActionUnavailable as exc:
+        pytest.skip(str(exc))
+    except Exception as exc:  # noqa: BLE001
+        if "playwright install" in str(exc).lower() or "executable doesn't exist" in str(exc).lower():
+            pytest.skip(f"Chromium not available: {exc}")
+        raise
+
+    assert outcome.failed is True
+    assert "repeating" in outcome.outcome.lower()
+
+
 class WaitThenCorrectClient(ScriptedClient):
     """Fires one "wait" action before resuming the real plan - exercises the wait branch,
     which `continue`s straight to a fresh snapshot instead of falling through to the
