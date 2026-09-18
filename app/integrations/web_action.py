@@ -168,10 +168,19 @@ def _launch(p, *, context_id: str | None, headless: bool):
         # flow) is responsible for persisting the resulting id somewhere durable (e.g. on the
         # User row) once the user has actually logged in, or it's lost after this session ends.
         context_id = bb.contexts.create(project_id=settings.browserbase_project_id).id
-    bb_session = bb.sessions.create(
-        project_id=settings.browserbase_project_id,
-        browser_settings={"context": {"id": context_id, "persist": True}},
-    )
+    session_kwargs: dict = {
+        "project_id": settings.browserbase_project_id,
+        "browser_settings": {"context": {"id": context_id, "persist": True}},
+    }
+    if settings.browserbase_proxy_country:
+        # Every site we automate (Swiggy) is India-only and geo-blocks by IP - without this,
+        # Browserbase's default egress reads as a foreign visitor and Swiggy shows "we're not
+        # there yet" before the user can even reach the login form. Requires a paid plan
+        # (confirmed against the real API: 402 on the free tier) - see config.py.
+        session_kwargs["proxies"] = [
+            {"type": "browserbase", "geolocation": {"country": settings.browserbase_proxy_country}}
+        ]
+    bb_session = bb.sessions.create(**session_kwargs)
     browser = p.chromium.connect_over_cdp(bb_session.connect_url)
     page = browser.contexts[0].pages[0] if browser.contexts and browser.contexts[0].pages else (
         browser.contexts[0].new_page() if browser.contexts else browser.new_page()

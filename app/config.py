@@ -56,6 +56,11 @@ class Settings(BaseSettings):
     # app/integrations/web_action.py.
     browserbase_api_key: str = ""
     browserbase_project_id: str = ""
+    # ISO 3166-1 alpha-2 country to pin the Browserbase session's egress IP to (e.g. "IN") -
+    # Swiggy geo-blocks by IP, so without this it shows "not serviceable at this location"
+    # before the user can even log in. Empty = no proxy (default egress). Requires a paid
+    # Browserbase plan - proxies 402 on the free tier - so this stays unset until upgraded.
+    browserbase_proxy_country: str = ""
 
     # Proactivity engine.
     proactivity_max_per_day: int = 5
