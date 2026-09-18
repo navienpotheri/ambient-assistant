@@ -45,9 +45,13 @@ class Settings(BaseSettings):
     # ambiguous to Google's API without it (it 400s on "missing time zone definition").
     user_timezone: str = "Asia/Kolkata"
 
-    # Computer-use action agent.
+    # Computer-use action agent. 18 was tuned against the lightweight local mock sites (a
+    # full flow completes in ~6-8 steps there); a real, JS-heavy production site like Swiggy
+    # needs meaningfully more room (address-picker modals, category navigation, search,
+    # menu browsing) - confirmed live, a real order ran out of steps at 18 before reaching
+    # the cart.
     web_action_headless: bool = True
-    web_action_max_steps: int = 18
+    web_action_max_steps: int = 35
 
     # Browserbase - hosted remote browser with persistent contexts (cookies/login survive
     # across separate sessions) and a live-view URL a human can open to watch or take over.
