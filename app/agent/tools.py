@@ -624,10 +624,14 @@ def _start_swiggy_login(ctx: ToolContext, user) -> str:
         live_view_url=result.live_view_url,
         kind="login",
     )
+    # The raw Browserbase debug URL is meant for iframe embedding, not a link handed straight
+    # to a user - opened directly it renders a full DevTools chrome and looks broken/unsafe.
+    # /connect-swiggy wraps it behind our own domain (see app/routes/connect_swiggy.py).
+    handoff_url = f"{settings.public_base_url}/connect-swiggy?token={raw_token}"
     try:
         meta_whatsapp.send_button_message(
             user.phone,
-            f"You're not connected to Swiggy yet - tap to log in, then let me know: {result.live_view_url}",
+            f"You're not connected to Swiggy yet - tap to log in, then let me know: {handoff_url}",
             [(f"confirm_login:{raw_token}", "I'm logged in")],
         )
     except Exception:  # noqa: BLE001 - the session still exists; tell the model, don't crash
