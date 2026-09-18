@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from app.config import settings
@@ -29,6 +30,21 @@ log = logging.getLogger(__name__)
 
 class WebActionUnavailable(Exception):
     pass
+
+
+def _run_isolated(fn, *args, **kwargs):
+    """Run fn in a brand-new OS thread that's discarded immediately after, never reused.
+
+    Playwright's sync API pins an asyncio event loop to whatever thread starts it, and that
+    loop is left "running" forever on any call we deliberately don't p.stop() (needed to keep
+    a Browserbase session alive for later reconnection - see run_web_task's docstring).
+    Starlette's BackgroundTasks run sync callables on a small *shared, reused* thread pool -
+    if a later unrelated call landed on that same poisoned thread, Playwright would refuse to
+    start with "Sync API inside the asyncio loop" (confirmed live: this is exactly how
+    verify_login failed after an earlier start_login on the same request handler). A
+    single-use executor guarantees every sync_playwright() call gets a fresh thread."""
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        return executor.submit(fn, *args, **kwargs).result()
 
 
 SYSTEM_PROMPT = """\
@@ -260,9 +276,24 @@ def run_web_task(
     max_steps: int | None = None,
     context_id: str | None = None,
 ) -> WebTaskResult:
-    """Drive a browser to complete `task`, starting at `start_url`.
+    """Drive a browser to complete `task`, starting at `start_url`. See _run_web_task_impl -
+    this just runs it on a fresh, disposable thread (see _run_isolated)."""
+    return _run_isolated(
+        _run_web_task_impl, task, start_url,
+        client=client, headless=headless, max_steps=max_steps, context_id=context_id,
+    )
 
-    `context_id` reconnects to a user's persistent, already-logged-in Browserbase context
+
+def _run_web_task_impl(
+    task: str,
+    start_url: str,
+    *,
+    client=None,
+    headless: bool | None = None,
+    max_steps: int | None = None,
+    context_id: str | None = None,
+) -> WebTaskResult:
+    """`context_id` reconnects to a user's persistent, already-logged-in Browserbase context
     (see app/web_action_sessions.py) instead of a blank session - ignored in local-Playwright
     mode, where there's no persistence to reconnect to.
 
@@ -317,7 +348,13 @@ def start_login(start_url: str) -> WebTaskResult:
     once they say so, verify_login below reconnects to check it actually worked before
     anything is persisted - see app/web_action_sessions.py::finish_login's caller.
 
-    Requires Browserbase - there's no one for a human to hand a local-Playwright session to."""
+    Requires Browserbase - there's no one for a human to hand a local-Playwright session to.
+    Runs on a fresh, disposable thread (see _run_isolated) for the same reason run_web_task
+    does."""
+    return _run_isolated(_start_login_impl, start_url)
+
+
+def _start_login_impl(start_url: str) -> WebTaskResult:
     if not settings.browserbase_api_key:
         raise WebActionUnavailable("Connecting an account needs Browserbase to be configured.")
 
@@ -363,10 +400,17 @@ def verify_login(session) -> WebTaskResult:
 
 def _reconnect_and_drive(session, task_intro: str) -> WebTaskResult:
     """Reconnect to a paused WebActionSession's Browserbase session and run one more leg of
-    the drive loop. Shared by confirm_and_pay (resuming after the cart-review tap), submit_otp
-    (resuming a payment OTP), and complete_login (resuming a login OTP) - all are "pick up
-    this same session and do one more thing" operations, just with a different task.
-    Requires Browserbase; local-Playwright mode never produces a resumable session."""
+    the drive loop. Runs on a fresh, disposable thread (see _run_isolated) - required here in
+    particular, since this is the call most likely to land on a thread a prior paused
+    run_web_task/start_login call left poisoned with its own permanently-"running" event loop."""
+    return _run_isolated(_reconnect_and_drive_impl, session, task_intro)
+
+
+def _reconnect_and_drive_impl(session, task_intro: str) -> WebTaskResult:
+    """Shared by confirm_and_pay (resuming after the cart-review tap), submit_otp (resuming a
+    payment OTP), and verify_login (resuming a manual login) - all are "pick up this same
+    session and do one more thing" operations, just with a different task. Requires
+    Browserbase; local-Playwright mode never produces a resumable session."""
     if not settings.browserbase_api_key or not session.provider_session_id:
         raise WebActionUnavailable("No resumable browser session for this order.")
 
