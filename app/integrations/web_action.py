@@ -55,6 +55,12 @@ exactly one browser_action.
 Rules:
 - Use "fill" for text boxes (give the ref and the value), "click" for buttons and links.
 - Work one step at a time. After an action the page may change; you'll get a fresh snapshot.
+- If the task gives a "Deliver to:" address, set that as the site's delivery location first,
+  before searching for anything - many sites won't let you search properly (or silently show
+  a different section, like dine-in listings instead of delivery) until a delivery location is
+  set. If a location/address prompt appears at any point, fill it in before continuing.
+- If the same action (e.g. filling the same field) hasn't made progress after 2-3 tries, stop
+  repeating it - call "fail" with what's blocking you instead of retrying indefinitely.
 - When the task is clearly complete (for example a confirmation page with a booking code),
   call "done" with a short summary of the outcome, including any confirmation code.
 - If the task is to build a cart/order for the user to review before paying, do not attempt

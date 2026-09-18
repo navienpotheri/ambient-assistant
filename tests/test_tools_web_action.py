@@ -171,3 +171,50 @@ def test_food_delivery_with_a_connected_account_orders_directly(monkeypatch, db,
     assert result == "Order confirmed, code FOOD-9X."
     assert captured["kwargs"]["context_id"] == "ctx_existing"
     assert "swiggy.com" in captured["url"]
+
+
+def test_food_delivery_includes_the_saved_address_as_the_delivery_location(monkeypatch, db, user):
+    from app.models import User
+
+    user.phone = "+15550001111"
+    stored_user = db.get(User, user.id)
+    stored_user.swiggy_context_id = "ctx_existing"
+    stored_user.address = "221B Baker Street, London"
+    db.commit()
+
+    captured = {}
+
+    def fake_run_web_task(task, url, **kwargs):
+        captured.update(task=task)
+        return WebTaskResult("Order confirmed, code FOOD-9X.")
+
+    monkeypatch.setattr(web_action, "run_web_task", fake_run_web_task)
+    ctx = ToolContext(db=db, user_id=user.id)
+
+    run_tool("web_action", {"category": "food_delivery", "task": "order pad thai"}, ctx)
+
+    assert "order pad thai" in captured["task"]
+    assert "221B Baker Street, London" in captured["task"]
+
+
+def test_food_delivery_without_a_saved_address_sends_the_task_unchanged(monkeypatch, db, user):
+    from app.models import User
+
+    user.phone = "+15550001111"
+    stored_user = db.get(User, user.id)
+    stored_user.swiggy_context_id = "ctx_existing"
+    db.commit()
+    assert stored_user.address is None
+
+    captured = {}
+
+    def fake_run_web_task(task, url, **kwargs):
+        captured.update(task=task)
+        return WebTaskResult("Order confirmed, code FOOD-9X.")
+
+    monkeypatch.setattr(web_action, "run_web_task", fake_run_web_task)
+    ctx = ToolContext(db=db, user_id=user.id)
+
+    run_tool("web_action", {"category": "food_delivery", "task": "order pad thai"}, ctx)
+
+    assert captured["task"] == "order pad thai"

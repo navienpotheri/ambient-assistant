@@ -527,6 +527,7 @@ def _run_web_action(ctx: ToolContext, provider, tool_input: dict[str, Any]) -> s
         return f"Unknown category {category!r}. Use one of {sorted(_CATEGORY_SITES)}."
 
     context_id = None
+    task = tool_input["task"]
     if category in _LOGIN_REQUIRED_CATEGORIES:
         user = ctx.db.get(User, ctx.user_id)
         if user is None:
@@ -534,9 +535,14 @@ def _run_web_action(ctx: ToolContext, provider, tool_input: dict[str, Any]) -> s
         if not user.swiggy_context_id:
             return _start_swiggy_login(ctx, user)
         context_id = user.swiggy_context_id
+        # Without a delivery address the site won't let food search work at all (it falls
+        # back into its dine-in/reservations section instead) - see web_action.SYSTEM_PROMPT's
+        # matching instruction to set this first when the site is asking for it.
+        if user.address:
+            task = f"{task}\n\nDeliver to: {user.address}"
 
     try:
-        result = run_web_task(tool_input["task"], _site_url(path), context_id=context_id)
+        result = run_web_task(task, _site_url(path), context_id=context_id)
     except WebActionUnavailable as exc:
         return f"Can't do that right now: {exc}"
 
