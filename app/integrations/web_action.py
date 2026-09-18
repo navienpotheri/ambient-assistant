@@ -215,6 +215,15 @@ def _launch(p, *, context_id: str | None, headless: bool):
     return browser, page, context_id, bb_session.id, live_view_url
 
 
+# How many of the most recent (snapshot, action, result) turns stay in context, beyond the
+# first (which carries task_intro and is always kept). Each snapshot on a real site can be a
+# few hundred tokens - without a cap, every step resends the *entire* history of every prior
+# snapshot in the run, so cost grows roughly with the square of the step count, not linearly
+# (a 30-step run isn't ~2x an 18-step run's cost, it's dramatically more). Older snapshots are
+# rarely useful anyway once the page has moved on - the model mainly needs the current state.
+_MAX_RECENT_TURNS = 5
+
+
 def _drive(page, client, messages: list[dict], task_intro: str, max_steps: int) -> WebTaskResult:
     """Run the step loop against an already-open `page`, starting from `messages` (empty for
     a fresh task, or pre-seeded when resuming a session for confirm_and_pay)."""
@@ -225,6 +234,11 @@ def _drive(page, client, messages: list[dict], task_intro: str, max_steps: int) 
     # before hitting the step limit). Tracks (action, ref) pairs across a short recent window.
     recent_actions: list[tuple] = []
     for step in range(max_steps):
+        # Each complete turn is 3 messages (user snapshot, assistant tool_use, user
+        # tool_result) - trim whole turns only, never split a tool_use from its tool_result,
+        # or the API rejects the pairing. Always keep the first turn (it carries task_intro).
+        if len(messages) > 3 + _MAX_RECENT_TURNS * 3:
+            messages[:] = messages[:3] + messages[-(_MAX_RECENT_TURNS * 3):]
         state = page.evaluate(_SNAPSHOT_JS)
         if step == 0 and not messages and not state["elements"]:
             # A brand-new page occasionally snapshots before it's actually finished rendering
