@@ -216,6 +216,12 @@ def _drive(page, client, messages: list[dict], task_intro: str, max_steps: int) 
     a fresh task, or pre-seeded when resuming a session for confirm_and_pay)."""
     for step in range(max_steps):
         state = page.evaluate(_SNAPSHOT_JS)
+        if step == 0 and not messages and not state["elements"]:
+            # A brand-new page occasionally snapshots before it's actually finished rendering
+            # (a slow load, a flaky network hop) - one retry after a short wait is cheap and
+            # avoids handing the model a bogus "nothing here" snapshot on the very first step.
+            page.wait_for_timeout(2500)
+            state = page.evaluate(_SNAPSHOT_JS)
         prefix = task_intro if step == 0 and not messages else ""
         messages.append({"role": "user", "content": prefix + _describe(state)})
 
