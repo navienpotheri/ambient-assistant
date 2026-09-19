@@ -279,7 +279,16 @@ def _drive(page, client, messages: list[dict], task_intro: str, max_steps: int) 
         kind = act.get("action")
 
         if kind in ("click", "fill"):
-            fingerprint = (kind, act.get("ref"))
+            # Refs are just array indices into *this* snapshot's element list - _SNAPSHOT_JS
+            # renumbers them from scratch every time, so "ref 11" can be a completely
+            # different element next snapshot (confirmed live: ref 11 was the delivery-address
+            # field at step 0, then the search box by step 3 once the page moved on - matching
+            # on ref alone wrongly flagged that as a repeat and killed a legitimate order).
+            # Pairing the ref with its current label scopes the fingerprint to the actual
+            # element, not just its coincidental position this time.
+            ref = act.get("ref")
+            label = next((e["label"] for e in state["elements"] if e["ref"] == ref), None)
+            fingerprint = (kind, ref, label)
             if recent_actions.count(fingerprint) >= 2:
                 # This would be the 3rd time in the recent window - force a stop rather than
                 # let the model spend the rest of the step budget cycling.

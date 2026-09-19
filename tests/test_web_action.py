@@ -225,6 +225,58 @@ def test_web_action_stops_a_repeating_click_cycle_before_the_step_limit():
     assert "repeating" in outcome.outcome.lower()
 
 
+def test_web_action_does_not_treat_coincidental_ref_reuse_as_a_loop():
+    """Regression test for a live production bug: _SNAPSHOT_JS renumbers refs from scratch
+    on every snapshot, so the same ref number can point at a completely different element
+    once the page changes (confirmed live: ref 11 was the delivery-address field at step 0,
+    then an unrelated search box by step 3 - matching the loop-breaker on ref alone wrongly
+    flagged that as a repeat and killed a real order). Fingerprinting on (action, ref, label)
+    instead of just (action, ref) should let this legitimate two-step sequence complete."""
+    from playwright.sync_api import sync_playwright
+
+    class RelabelClient:
+        def __init__(self):
+            self.messages = self
+            self._step = 0
+
+        def create(self, **kwargs):
+            _assert_valid_pairing(kwargs["messages"])
+            self._step += 1
+            text = kwargs["messages"][-1]["content"]
+            text = text if isinstance(text, str) else ""
+            if self._step == 1:
+                return ScriptedClient._resp("fill", ref=_ref_for(text, "first field"), value="hello")
+            if self._step == 2:
+                return ScriptedClient._resp("click", ref=_ref_for(text, "go"))
+            if self._step == 3:
+                # Same DOM position/ref as the very first fill, but now a different element
+                # entirely - this must NOT be treated as a repeat of step 1.
+                return ScriptedClient._resp("fill", ref=_ref_for(text, "second field"), value="world")
+            return ScriptedClient._resp("done", summary="Done.")
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.set_content(
+                '<input id="a" placeholder="first field">'
+                '<button id="go">go</button>'
+                "<script>document.getElementById('go').onclick = () => "
+                "{ document.body.innerHTML = '<input placeholder=\"second field\">'; };</script>"
+            )
+            result = web_action._drive(page, RelabelClient(), [], "Task: test\n\n", 10)
+            browser.close()
+    except web_action.WebActionUnavailable as exc:
+        pytest.skip(str(exc))
+    except Exception as exc:  # noqa: BLE001
+        if "playwright install" in str(exc).lower() or "executable doesn't exist" in str(exc).lower():
+            pytest.skip(f"Chromium not available: {exc}")
+        raise
+
+    assert result.failed is False
+    assert "done" in result.outcome.lower()
+
+
 class WaitThenCorrectClient(ScriptedClient):
     """Fires one "wait" action before resuming the real plan - exercises the wait branch,
     which `continue`s straight to a fresh snapshot instead of falling through to the
