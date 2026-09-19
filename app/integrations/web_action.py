@@ -108,7 +108,13 @@ _SNAPSHOT_JS = """
   const out = [];
   els.forEach((el, i) => {
     el.setAttribute('data-aab-ref', String(i));
-    const label = el.getAttribute('aria-label') || el.placeholder || el.value
+    // A typed value takes priority over the field's static placeholder/aria-label - those
+    // never change once a value is entered, so an agent that filled a field could never see
+    // whether it actually took (confirmed live: this made every successful fill on a real
+    // input look identical to a failed one, driving repeated re-fills of a field that had
+    // worked the whole time).
+    const value = (el.value || '').trim();
+    const label = value || el.getAttribute('aria-label') || el.placeholder
       || (el.innerText || '').trim().slice(0, 80) || el.name
       || el.getAttribute('title') || '';
     out.push({ ref: i, tag: el.tagName.toLowerCase(), type: el.getAttribute('type') || '', label });
