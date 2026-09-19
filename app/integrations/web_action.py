@@ -137,6 +137,22 @@ class WebTaskResult:
     screenshot: bytes | None = None
 
 
+def _snapshot(page) -> dict:
+    """Take a page snapshot, tolerating a navigation that's in flight. Playwright's
+    evaluate() raises "Execution context was destroyed, most likely because of a
+    navigation" if the page redirects/reloads at exactly the wrong moment - confirmed live,
+    right after a "wait" action (plausibly the site's own client-side routing). One retry
+    after letting the new page settle covers this instead of losing the whole task to a
+    transient, recoverable timing hiccup."""
+    try:
+        return page.evaluate(_SNAPSHOT_JS)
+    except Exception as exc:  # noqa: BLE001 - only a destroyed context is worth retrying
+        if "context was destroyed" not in str(exc).lower():
+            raise
+        page.wait_for_load_state("domcontentloaded", timeout=10000)
+        return page.evaluate(_SNAPSHOT_JS)
+
+
 def _describe(state: dict) -> str:
     lines = [
         f'[{e["ref"]}] {e["tag"]}{("/" + e["type"]) if e["type"] else ""}  {e["label"]}'.rstrip()
@@ -239,15 +255,20 @@ def _drive(page, client, messages: list[dict], task_intro: str, max_steps: int) 
         # or the API rejects the pairing. Always keep the first turn (it carries task_intro).
         if len(messages) > 3 + _MAX_RECENT_TURNS * 3:
             messages[:] = messages[:3] + messages[-(_MAX_RECENT_TURNS * 3):]
-        state = page.evaluate(_SNAPSHOT_JS)
+        state = _snapshot(page)
         if step == 0 and not messages and not state["elements"]:
             # A brand-new page occasionally snapshots before it's actually finished rendering
             # (a slow load, a flaky network hop) - one retry after a short wait is cheap and
             # avoids handing the model a bogus "nothing here" snapshot on the very first step.
             page.wait_for_timeout(2500)
-            state = page.evaluate(_SNAPSHOT_JS)
+            state = _snapshot(page)
         prefix = task_intro if step == 0 and not messages else ""
-        messages.append({"role": "user", "content": prefix + _describe(state)})
+        desc = _describe(state)
+        # Full snapshot, not just the chosen action - every prior failure needed a live
+        # reconnect to see what the model was actually looking at. One line (not a multi-line
+        # block) so it survives `railway logs | grep` intact.
+        log.info("web_action step %s snapshot: %s", step, desc.replace("\n", " | "))
+        messages.append({"role": "user", "content": prefix + desc})
 
         create_kwargs: dict = {
             "model": settings.web_action_model,
