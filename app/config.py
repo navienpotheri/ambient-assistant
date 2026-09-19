@@ -58,9 +58,12 @@ class Settings(BaseSettings):
     # full flow completes in ~6-8 steps there); a real, JS-heavy production site like Swiggy
     # needs meaningfully more room (address-picker modals, category navigation, search,
     # menu browsing) - confirmed live, a real order ran out of steps at 18 before reaching
-    # the cart.
+    # the cart. Raised again to 55 after a real run legitimately used all 35 on genuine
+    # progress (address set, item added to cart, reached checkout) rather than thrashing,
+    # then had to redo the whole flow after a Swiggy-side cart/outlet inconsistency emptied
+    # the cart at checkout - needs enough room left to recover from a hiccup like that too.
     web_action_headless: bool = True
-    web_action_max_steps: int = 35
+    web_action_max_steps: int = 55
 
     # Browserbase - hosted remote browser with persistent contexts (cookies/login survive
     # across separate sessions) and a live-view URL a human can open to watch or take over.
