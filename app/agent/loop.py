@@ -55,6 +55,23 @@ def _owner_address(db: Session, user_id: int) -> str:
     return "No saved address on file yet - ask if one is needed."
 
 
+def _owner_contacts(db: Session, user_id: int) -> str:
+    from app.models import Contact
+
+    contacts = list(
+        db.scalars(select(Contact).where(Contact.user_id == user_id).order_by(Contact.name)).all()
+    )
+    if not contacts:
+        return "No saved contacts yet."
+    lines = []
+    for c in contacts:
+        details = ", ".join(
+            v for v in (c.email, c.phone, c.notes) if v
+        )
+        lines.append(f"{c.name} ({details})" if details else c.name)
+    return "Saved contacts: " + "; ".join(lines)
+
+
 def load_recent_messages(db: Session, user_id: int, limit: int = 50) -> list[Message]:
     """Oldest-first, for a UI to render as a transcript - distinct from _load_history's
     newest-N-reversed window, which is an internal detail of building the model's context."""
@@ -86,6 +103,7 @@ def handle_message(
         today=now.strftime("%A %d %B %Y"),
         tz="UTC",
         address=_owner_address(db, user_id),
+        contacts=_owner_contacts(db, user_id),
     )
 
     messages = _load_history(db, user_id)

@@ -211,6 +211,31 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "save_contact",
+        "description": (
+            "Save or update a person's contact details (email and/or phone) as a durable "
+            "note, keyed by name - reused automatically in future turns (e.g. as a calendar "
+            "invite attendee) so you never have to ask for the same person's email twice. Use "
+            "whenever the user gives you someone's email, phone number, or other contact "
+            "detail to remember - proactively, not only when explicitly told to 'save' it. "
+            "Calling it again with the same name updates that person's details rather than "
+            "creating a duplicate."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "The person's name, e.g. 'Mithra'."},
+                "email": {"type": "string", "description": "Their email address, if given."},
+                "phone": {"type": "string", "description": "Their phone number, if given."},
+                "notes": {
+                    "type": "string",
+                    "description": "Any other detail worth remembering about them.",
+                },
+            },
+            "required": ["name"],
+        },
+    },
+    {
         "name": "list_open_loops",
         "description": (
             "List persisted commitments and asks the user is tracking - things they owe "
@@ -690,6 +715,38 @@ def _save_address(ctx: ToolContext, tool_input: dict[str, Any]) -> str:
     return f"Saved: {address}"
 
 
+def _save_contact(ctx: ToolContext, tool_input: dict[str, Any]) -> str:
+    from sqlalchemy import func, select
+
+    from app.models import Contact
+
+    name = (tool_input.get("name") or "").strip()
+    if not name:
+        return "No name given."
+
+    contact = ctx.db.scalar(
+        select(Contact).where(
+            Contact.user_id == ctx.user_id, func.lower(Contact.name) == name.lower()
+        )
+    )
+    if contact is None:
+        contact = Contact(user_id=ctx.user_id, name=name)
+        ctx.db.add(contact)
+
+    for field in ("email", "phone", "notes"):
+        value = tool_input.get(field)
+        if value:
+            setattr(contact, field, value.strip())
+
+    ctx.db.commit()
+    details = ", ".join(
+        f"{field}: {getattr(contact, field)}"
+        for field in ("email", "phone", "notes")
+        if getattr(contact, field)
+    )
+    return f"Saved contact {contact.name}" + (f" ({details})" if details else "")
+
+
 def _manage_calendar_event(provider, tool_input: dict[str, Any]) -> str:
     action = tool_input.get("action")
     if action == "create":
@@ -743,6 +800,8 @@ def run_tool(name: str, tool_input: dict[str, Any], ctx: ToolContext) -> str:
             return _set_reminder(ctx, tool_input)
         if name == "save_address":
             return _save_address(ctx, tool_input)
+        if name == "save_contact":
+            return _save_contact(ctx, tool_input)
         if name == "list_open_loops":
             status = tool_input.get("status", "open")
             return _format_open_loops(list_open_loops(ctx.db, ctx.user_id, status))

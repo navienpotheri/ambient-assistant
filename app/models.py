@@ -219,6 +219,25 @@ class Reminder(Base):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class Contact(Base):
+    """A person the user mentioned - name plus whatever contact details they gave (email,
+    phone, freeform notes) - kept durable so the assistant never has to ask twice for e.g. a
+    colleague's email when booking a meeting with them. Looked up by name, case-insensitive,
+    via save_contact/find_contact in app/agent/tools.py."""
+
+    __tablename__ = "contacts"
+    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_contact_user_name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class Nudge(Base):
     """A proactive item the engine surfaced: sent as an SMS ('nudge') or held for the digest."""
 
