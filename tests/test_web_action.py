@@ -277,6 +277,50 @@ def test_web_action_does_not_treat_coincidental_ref_reuse_as_a_loop():
     assert "done" in result.outcome.lower()
 
 
+def test_web_action_treats_alternating_fills_on_the_same_field_as_a_loop():
+    """Regression test for a live production bug introduced by the fix above: once labels
+    show the field's typed value (so the model can see its own fills actually worked), the
+    label legitimately changes every time a fill succeeds - so fingerprinting the loop-breaker
+    on (action, ref, label) meant alternating two different values into the SAME physical
+    field (an address, then a restaurant name, back and forth) never produced a repeated
+    fingerprint and the loop-breaker never tripped (confirmed live: a real run cycled the same
+    field for the full 55-step budget this way). The fingerprint now uses the element's static
+    `key` (placeholder/aria-label/name - never the typed value), which stays constant across
+    both fills and should still catch this."""
+    from playwright.sync_api import sync_playwright
+
+    class AlternatingFillClient:
+        def __init__(self):
+            self.messages = self
+            self._step = 0
+
+        def create(self, **kwargs):
+            _assert_valid_pairing(kwargs["messages"])
+            self._step += 1
+            text = kwargs["messages"][-1]["content"]
+            text = text if isinstance(text, str) else ""
+            ref = _ref_for(text, "delivery location")
+            value = "80 Langton St" if self._step % 2 else "Writer's Cafe"
+            return ScriptedClient._resp("fill", ref=ref, value=value)
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.set_content('<input placeholder="delivery location">')
+            result = web_action._drive(page, AlternatingFillClient(), [], "Task: test\n\n", 20)
+            browser.close()
+    except web_action.WebActionUnavailable as exc:
+        pytest.skip(str(exc))
+    except Exception as exc:  # noqa: BLE001
+        if "playwright install" in str(exc).lower() or "executable doesn't exist" in str(exc).lower():
+            pytest.skip(f"Chromium not available: {exc}")
+        raise
+
+    assert result.failed is True
+    assert "repeating" in result.outcome.lower()
+
+
 class WaitThenCorrectClient(ScriptedClient):
     """Fires one "wait" action before resuming the real plan - exercises the wait branch,
     which `continue`s straight to a fresh snapshot instead of falling through to the

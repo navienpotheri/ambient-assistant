@@ -108,16 +108,17 @@ _SNAPSHOT_JS = """
   const out = [];
   els.forEach((el, i) => {
     el.setAttribute('data-aab-ref', String(i));
-    // A typed value takes priority over the field's static placeholder/aria-label - those
-    // never change once a value is entered, so an agent that filled a field could never see
-    // whether it actually took (confirmed live: this made every successful fill on a real
-    // input look identical to a failed one, driving repeated re-fills of a field that had
-    // worked the whole time).
+    // `key` is the element's stable identity - what it IS, never what's currently typed into
+    // it - used to recognize "the same field" across snapshots regardless of ref renumbering.
+    // `label` is what to show the model: a typed value takes priority over the static
+    // placeholder/aria-label, since those never change once a value is entered (an agent that
+    // filled a field could otherwise never see whether it actually took - confirmed live, this
+    // made every successful fill look identical to a failed one).
+    const key = el.getAttribute('aria-label') || el.placeholder || el.name
+      || el.getAttribute('title') || (el.innerText || '').trim().slice(0, 80) || '';
     const value = (el.value || '').trim();
-    const label = value || el.getAttribute('aria-label') || el.placeholder
-      || (el.innerText || '').trim().slice(0, 80) || el.name
-      || el.getAttribute('title') || '';
-    out.push({ ref: i, tag: el.tagName.toLowerCase(), type: el.getAttribute('type') || '', label });
+    const label = value || key || '';
+    out.push({ ref: i, tag: el.tagName.toLowerCase(), type: el.getAttribute('type') || '', label, key });
   });
   return {
     url: location.href,
@@ -311,11 +312,15 @@ def _drive(page, client, messages: list[dict], task_intro: str, max_steps: int) 
             # different element next snapshot (confirmed live: ref 11 was the delivery-address
             # field at step 0, then the search box by step 3 once the page moved on - matching
             # on ref alone wrongly flagged that as a repeat and killed a legitimate order).
-            # Pairing the ref with its current label scopes the fingerprint to the actual
-            # element, not just its coincidental position this time.
+            # Pairing the ref with the element's *static* key (never its current value) scopes
+            # the fingerprint to the actual element. Using `label` here instead was a second
+            # live bug: label shows the typed value, so alternately filling the same field
+            # with two different values (address, then a restaurant name, back and forth) gave
+            # a different fingerprint every time and the loop-breaker never tripped - confirmed
+            # live, a real run cycled the exact same field 55 steps this way.
             ref = act.get("ref")
-            label = next((e["label"] for e in state["elements"] if e["ref"] == ref), None)
-            fingerprint = (kind, ref, label)
+            key = next((e["key"] for e in state["elements"] if e["ref"] == ref), None)
+            fingerprint = (kind, ref, key)
             if recent_actions.count(fingerprint) >= 2:
                 # This would be the 3rd time in the recent window - force a stop rather than
                 # let the model spend the rest of the step budget cycling.
