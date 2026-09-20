@@ -102,6 +102,11 @@ class Settings(BaseSettings):
     meta_whatsapp_phone_number_id: str = ""  # from the app's WhatsApp > API Setup page
     meta_whatsapp_verify_token: str = ""  # a string you invent; must match the webhook config
     meta_graph_version: str = "v21.0"
+    # The actual dialable number (e.g. "+15556672323") - meta_whatsapp_phone_number_id above is
+    # an opaque Graph API resource id, not a number a wa.me link or a human can use. Confirmed
+    # live via GET /{phone_number_id}?fields=display_phone_number - not derivable from the id.
+    # Used to build the "start chatting on WhatsApp" deep link on the onboarding welcome page.
+    whatsapp_display_number: str = ""
 
     # A Meta-approved message template, used instead of free-form text for proactive sends
     # once the 24h customer-service window has closed (see app/proactivity/engine.py). Empty

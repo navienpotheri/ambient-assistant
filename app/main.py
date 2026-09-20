@@ -26,6 +26,7 @@ from app.routes import (
     sms,
     voice,
     web,
+    welcome,
     whatsapp,
 )
 
@@ -56,6 +57,7 @@ app.include_router(voice.router)
 app.include_router(share.router)
 app.include_router(connect_swiggy.router)
 app.include_router(phone_link.router)
+app.include_router(welcome.router)
 app.include_router(legal.router)
 app.include_router(mock.router)
 app.include_router(ingest.router)

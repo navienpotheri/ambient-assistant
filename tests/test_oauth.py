@@ -38,7 +38,7 @@ class _FakeFlow:
 
 def _patch_flow(monkeypatch, creds):
     monkeypatch.setattr(oauth, "build_flow", lambda: _FakeFlow(creds))
-    monkeypatch.setattr(oauth, "_pop_verifier", lambda state: None)
+    monkeypatch.setattr(oauth, "_pop_verifier", lambda state: (None, None))
 
 
 def test_login_mode_creates_a_new_user_and_session_cookie(monkeypatch, db):
@@ -77,6 +77,47 @@ def test_connect_mode_attaches_a_second_account_without_a_new_session(monkeypatc
     account = db.query(OAuthAccount).filter(OAuthAccount.account_email == "second@example.com").one()
     assert account.user_id == user.id
     assert db.query(UserSession).count() == 1  # no new session issued
+
+
+def test_login_mode_with_a_pending_phone_links_it_and_redirects_to_welcome(monkeypatch, db):
+    monkeypatch.setattr(oauth, "build_flow", lambda: _FakeFlow(_FakeCreds()))
+    monkeypatch.setattr(oauth, "_pop_verifier", lambda state: (None, "+919876543210"))
+    monkeypatch.setattr(
+        oauth.id_token, "verify_oauth2_token",
+        lambda *a, **k: {"email": "fresh@example.com", "sub": "sub-fresh"},
+    )
+
+    req = _FakeRequest()
+    resp = oauth.callback(req, BackgroundTasks(), db)
+
+    assert resp.headers["location"] == "/welcome"
+    account = db.query(OAuthAccount).filter(OAuthAccount.account_email == "fresh@example.com").one()
+    assert account.user.phone == "+919876543210"
+
+
+def test_login_mode_does_not_reassign_a_phone_already_linked_to_someone_else(monkeypatch, db, user):
+    user.phone = "+919876543210"
+    db.commit()
+
+    monkeypatch.setattr(oauth, "build_flow", lambda: _FakeFlow(_FakeCreds()))
+    monkeypatch.setattr(oauth, "_pop_verifier", lambda state: (None, "+919876543210"))
+    monkeypatch.setattr(
+        oauth.id_token, "verify_oauth2_token",
+        lambda *a, **k: {"email": "someoneelse@example.com", "sub": "sub-other"},
+    )
+
+    req = _FakeRequest()
+    resp = oauth.callback(req, BackgroundTasks(), db)
+
+    assert resp.headers["location"] == "/app"
+    account = db.query(OAuthAccount).filter(OAuthAccount.account_email == "someoneelse@example.com").one()
+    assert account.user.phone is None
+
+
+def test_normalize_phone_strips_formatting_and_rejects_too_short():
+    assert oauth._normalize_phone("+91 98765 43210") == "+919876543210"
+    assert oauth._normalize_phone("919876543210") == "+919876543210"
+    assert oauth._normalize_phone("12345") is None
 
 
 def test_login_mode_rejects_when_identity_cannot_be_verified(monkeypatch, db):
