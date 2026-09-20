@@ -1,4 +1,5 @@
-"""Poll every connected Google account into the timeline, and (re)register push channels.
+"""Poll every connected Google account, across every registered user, into the timeline,
+and (re)register push channels.
 
     python -m scripts.sync_google                 # sync + renew watches
     python -m scripts.sync_google --no-watches    # sync only
@@ -10,11 +11,13 @@ from __future__ import annotations
 
 import argparse
 
+import sentry_sdk
+
 from app import models  # noqa: F401
 from app.db import Base, SessionLocal, engine
 from app.ingest.run import sync_user
 from app.sentry import init_sentry
-from app.users import get_or_create_owner
+from app.users import all_users
 
 
 def main() -> None:
@@ -26,16 +29,24 @@ def main() -> None:
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
-        user = get_or_create_owner(db)
-        results = sync_user(db, user.id, register_watches=not args.no_watches)
-        if not results:
+        any_accounts = False
+        for user in all_users(db):
+            try:
+                results = sync_user(db, user.id, register_watches=not args.no_watches)
+            except Exception:
+                sentry_sdk.capture_exception()
+                print(f"user {user.id}: ERROR (see Sentry)")
+                continue
+            if not results:
+                continue
+            any_accounts = True
+            for account, r in results.items():
+                if r.get("error"):
+                    print(f"user {user.id} {account}: ERROR (see logs)")
+                else:
+                    print(f"user {user.id} {account}: {r['gmail']} message(s), {r['calendar']} event(s)")
+        if not any_accounts:
             print("No Google accounts connected. Visit /oauth/google/start.")
-            return
-        for account, r in results.items():
-            if r.get("error"):
-                print(f"{account}: ERROR (see logs)")
-            else:
-                print(f"{account}: {r['gmail']} message(s), {r['calendar']} event(s)")
     finally:
         db.close()
 
