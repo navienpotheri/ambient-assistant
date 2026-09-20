@@ -64,10 +64,13 @@ def _aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def _deliver(db: Session, owner: User, text: str, now: datetime) -> bool:
-    """Send a proactive message on the primary channel and log it to history.
+def _deliver(db: Session, owner: User, text: str, now: datetime) -> tuple[bool, str | None]:
+    """Send a proactive message on the primary channel and log it to history. Returns
+    (delivered, wamid) - wamid is the provider's message id when the channel is meta_whatsapp
+    and the send returned one, letting a caller track real delivery/read status later via the
+    status webhook; None on other channels or if the provider didn't return one.
 
-    Returns False (without raising) if the send itself failed - a dead channel token
+    Returns delivered=False (without raising) if the send itself failed - a dead channel token
     must never crash the sweep: that would not only drop this message but also leave
     the triggering nudge/reminder row un-marked, so it gets retried (and crashes again)
     every subsequent sweep forever, blocking everything else in the run too.
@@ -80,11 +83,12 @@ def _deliver(db: Session, owner: User, text: str, now: datetime) -> bool:
         gap = now - _aware(owner.last_inbound_at)
         outside_window = gap > timedelta(hours=24)
 
+    wamid: str | None = None
     try:
         if outside_window and channel == "meta_whatsapp" and settings.whatsapp_proactive_template_name:
             from app.integrations import meta_whatsapp
 
-            meta_whatsapp.send_template_message(
+            wamid = meta_whatsapp.send_template_message(
                 owner.phone,
                 settings.whatsapp_proactive_template_name,
                 settings.whatsapp_proactive_template_lang,
@@ -101,12 +105,12 @@ def _deliver(db: Session, owner: User, text: str, now: datetime) -> bool:
                     "is configured - attempting free-form anyway, likely to be rejected",
                     channel, gap,
                 )
-            send_on_channel(owner.phone, text, channel)
+            wamid = send_on_channel(owner.phone, text, channel)
     except Exception:
         log.exception("proactive delivery on %s failed - will retry next sweep", channel)
-        return False
+        return False, None
     db.add(Message(user_id=owner.id, role="assistant", text=text, channel=channel))
-    return True
+    return True, wamid
 
 
 @dataclass
@@ -234,7 +238,7 @@ def run_sweep(
         if d.disposition in ("nudge", "queued_action"):
             delivered = True
             if owner and owner.phone:
-                delivered = _deliver(db, owner, message, now)
+                delivered, _ = _deliver(db, owner, message, now)
             if delivered:
                 nudge.status = "sent"
                 nudge.sent_at = now
@@ -277,11 +281,13 @@ def check_due_reminders(
             # the real reminder would be silently lost the next time this actually runs.
             continue
         delivered = True
+        wamid = None
         if owner and owner.phone:
-            delivered = _deliver(db, owner, r.message, now)
+            delivered, wamid = _deliver(db, owner, r.message, now)
         if delivered:
             r.status = "sent"
             r.sent_at = now
+            r.wamid = wamid
         # else: leave it pending - it'll retry (and hopefully succeed) next sweep
     db.commit()
     return sent
@@ -312,7 +318,7 @@ def build_digest(
     owner = db.get(User, user_id)
     delivered = True
     if send and owner and owner.phone:
-        delivered = _deliver(db, owner, text, now)
+        delivered, _ = _deliver(db, owner, text, now)
     if send and delivered:
         for n in pending:
             n.status = "sent"

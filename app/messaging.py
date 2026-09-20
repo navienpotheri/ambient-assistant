@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timezone
 
 from fastapi import BackgroundTasks, Request, Response
+from sqlalchemy import select
 
 from app.agent.loop import handle_message
 from app.config import settings
@@ -38,18 +39,21 @@ def _bare(number: str) -> str:
     return number.replace("whatsapp:", "").strip()
 
 
-def send_on_channel(to: str, body: str, channel: str) -> None:
-    """Dispatch an outbound message to the right integration for `channel`."""
+def send_on_channel(to: str, body: str, channel: str) -> str | None:
+    """Dispatch an outbound message to the right integration for `channel`. Returns the
+    provider's message id when there is one to track (meta_whatsapp only, for now - it's
+    what lets a later delivery-status webhook be matched back to this specific send)."""
     if channel == "meta_whatsapp":
         from app.integrations import meta_whatsapp
 
-        meta_whatsapp.send_message(to, body)
+        return meta_whatsapp.send_message(to, body)
     elif channel == "slack":
         from app.integrations import slack
 
         slack.send_message(to, body)
     else:
         twilio_send_message(to, body, channel=channel)
+    return None
 
 
 def process_inbound(from_raw: str, body: str, channel: str) -> None:
@@ -268,6 +272,27 @@ def process_inbound_location(from_raw: str, lat: float, lon: float, channel: str
         send_on_channel(from_number, f"Got it - noted you're near {where}.", channel)
     except Exception:
         log.exception("failed handling %s location from %s", channel, from_raw)
+    finally:
+        db.close()
+
+
+def process_status_update(wamid: str, status: str) -> None:
+    """Background task: a WhatsApp delivery-status callback (sent/delivered/read/failed)
+    arriving asynchronously, possibly seconds to minutes after we sent it. Only reminders
+    track their wamid today (see app/proactivity/engine.py::check_due_reminders) - a status
+    for any other outbound message just has no row to match and is silently a no-op."""
+    from app.models import Reminder
+
+    db = SessionLocal()
+    try:
+        reminder = db.scalar(select(Reminder).where(Reminder.wamid == wamid))
+        if reminder is None:
+            return
+        reminder.delivery_status = status
+        reminder.delivery_status_at = datetime.now(timezone.utc)
+        db.commit()
+    except Exception:
+        log.exception("failed recording delivery status %r for wamid %s", status, wamid)
     finally:
         db.close()
 

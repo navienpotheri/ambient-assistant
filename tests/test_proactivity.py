@@ -310,6 +310,22 @@ def test_check_due_reminders_survives_a_delivery_failure_and_leaves_it_pending(d
     assert db.query(Message).filter(Message.role == "assistant").count() == 0
 
 
+def test_check_due_reminders_captures_the_wamid_for_later_status_tracking(db, user, monkeypatch):
+    monkeypatch.setattr(
+        "app.messaging.send_on_channel", lambda to, body, channel: "wamid.ABC123"
+    )
+
+    db.add(Reminder(user_id=user.id, message="Call mom", due_at=NOW - timedelta(minutes=1)))
+    db.commit()
+
+    check_due_reminders(db, user.id, now=NOW)
+
+    row = db.query(Reminder).one()
+    assert row.status == "sent"
+    assert row.wamid == "wamid.ABC123"
+    assert row.delivery_status is None  # no status callback has arrived yet
+
+
 def test_check_due_reminders_ignores_future_ones(db, user):
     db.add(Reminder(user_id=user.id, message="Later", due_at=NOW + timedelta(hours=1)))
     db.commit()

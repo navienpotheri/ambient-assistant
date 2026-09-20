@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 
 from starlette.background import BackgroundTasks
 
 from app import messaging
 from app.integrations import twilio_client
+
+NOW = datetime(2026, 9, 21, 9, 0, tzinfo=timezone.utc)
 
 
 class FakeRequest:
@@ -449,3 +452,23 @@ def test_process_inbound_button_rejects_a_session_belonging_to_a_different_user(
 
     assert len(sent) == 1
     assert "no longer waiting" in sent[0][1]
+
+
+def test_process_status_update_records_delivery_status_on_the_matching_reminder(monkeypatch, db, user):
+    from app.models import Reminder
+
+    reminder = Reminder(user_id=user.id, message="Call mom", due_at=NOW, wamid="wamid.ABC123")
+    db.add(reminder)
+    db.commit()
+
+    monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
+    messaging.process_status_update("wamid.ABC123", "delivered")
+
+    updated = db.get(Reminder, reminder.id)
+    assert updated.delivery_status == "delivered"
+    assert updated.delivery_status_at is not None
+
+
+def test_process_status_update_is_a_noop_for_an_untracked_wamid(monkeypatch, db):
+    monkeypatch.setattr(messaging, "SessionLocal", lambda: db)
+    messaging.process_status_update("wamid.unknown", "read")  # must not raise

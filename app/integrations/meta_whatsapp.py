@@ -25,10 +25,20 @@ def _to_e164_digits(phone: str) -> str:
     return phone.lstrip("+").replace(" ", "").replace("-", "")
 
 
-def send_message(to: str, body: str) -> None:
+def _wamid(resp: httpx.Response) -> str | None:
+    """Pull the outbound message id out of a successful send response, so a caller can later
+    match it against a status-webhook callback (delivered/read/failed). None if the body
+    doesn't parse as expected - callers must treat that as "can't track it", not an error."""
+    try:
+        return resp.json()["messages"][0]["id"]
+    except (KeyError, IndexError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def send_message(to: str, body: str) -> str | None:
     if not settings.meta_whatsapp_token or not settings.meta_whatsapp_phone_number_id:
         log.warning("Meta WhatsApp not configured; would send to %s: %s", to, body)
-        return
+        return None
     url = _graph_url(f"{settings.meta_whatsapp_phone_number_id}/messages")
     payload = {
         "messaging_product": "whatsapp",
@@ -41,16 +51,17 @@ def send_message(to: str, body: str) -> None:
     if resp.status_code >= 400:
         log.error("Meta WhatsApp send failed (%s): %s", resp.status_code, resp.text[:500])
         resp.raise_for_status()
+    return _wamid(resp)
 
 
-def send_template_message(to: str, template_name: str, language: str, body_text: str) -> None:
+def send_template_message(to: str, template_name: str, language: str, body_text: str) -> str | None:
     """Send a Meta-approved template message - the only way to reach a user outside the
     24h customer-service window (see app/proactivity/engine.py::_deliver). `body_text` fills
     the template's single {{1}} variable; the template itself must already be approved in
     Meta Business Manager under exactly `template_name`/`language`."""
     if not settings.meta_whatsapp_token or not settings.meta_whatsapp_phone_number_id:
         log.warning("Meta WhatsApp not configured; would send template to %s: %s", to, body_text)
-        return
+        return None
     url = _graph_url(f"{settings.meta_whatsapp_phone_number_id}/messages")
     payload = {
         "messaging_product": "whatsapp",
@@ -69,6 +80,7 @@ def send_template_message(to: str, template_name: str, language: str, body_text:
     if resp.status_code >= 400:
         log.error("Meta WhatsApp template send failed (%s): %s", resp.status_code, resp.text[:500])
         resp.raise_for_status()
+    return _wamid(resp)
 
 
 def send_image_message(to: str, image_bytes: bytes, caption: str = "") -> None:

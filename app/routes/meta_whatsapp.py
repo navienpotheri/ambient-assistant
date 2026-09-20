@@ -5,7 +5,12 @@ import logging
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 
 from app.integrations import meta_whatsapp
-from app.messaging import process_inbound, process_inbound_button, process_inbound_location
+from app.messaging import (
+    process_inbound,
+    process_inbound_button,
+    process_inbound_location,
+    process_status_update,
+)
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -45,9 +50,12 @@ async def inbound(request: Request, background: BackgroundTasks) -> Response:
         background.add_task(process_inbound_location, from_number, lat, lon, "meta_whatsapp")
         return Response(status_code=200)
 
-    for statuses in meta_whatsapp.extract_statuses(payload):
-        if statuses.get("status") == "failed":
-            log.error("Meta WhatsApp delivery failed: %s", statuses.get("errors"))
+    for status in meta_whatsapp.extract_statuses(payload):
+        if status.get("status") == "failed":
+            log.error("Meta WhatsApp delivery failed: %s", status.get("errors"))
         else:
-            log.info("Meta WhatsApp status: %s", statuses)
+            log.info("Meta WhatsApp status: %s", status)
+        wamid, state = status.get("id"), status.get("status")
+        if wamid and state:
+            background.add_task(process_status_update, wamid, state)
     return Response(status_code=200)

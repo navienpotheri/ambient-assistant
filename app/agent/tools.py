@@ -195,6 +195,26 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "list_reminders",
+        "description": (
+            "List the user's reminders with real status - not just whether it's due, but "
+            "whether WhatsApp actually delivered/read it once sent, from the provider's own "
+            "delivery receipt. Use for 'did my reminder go through', 'what reminders do I "
+            "have', 'did that reminder deliver'. 'sent' only means our send call succeeded, "
+            "not that it arrived - say so if delivery_status is still missing shortly after."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "type": "string",
+                    "enum": ["pending", "sent", "all"],
+                    "default": "all",
+                }
+            },
+        },
+    },
+    {
         "name": "save_address",
         "description": (
             "Save or update the user's address as a durable note, reused automatically in "
@@ -702,6 +722,32 @@ def _set_reminder(ctx: ToolContext, tool_input: dict[str, Any]) -> str:
     return f"Reminder set for {due_at.strftime('%a %d %b %Y %H:%M UTC')}: {tool_input['message']}"
 
 
+def _list_reminders(ctx: ToolContext, tool_input: dict[str, Any]) -> str:
+    from sqlalchemy import select
+
+    from app.models import Reminder
+
+    status = tool_input.get("status", "all")
+    query = select(Reminder).where(Reminder.user_id == ctx.user_id)
+    if status != "all":
+        query = query.where(Reminder.status == status)
+    rows = list(ctx.db.scalars(query.order_by(Reminder.due_at.desc())).all())
+    if not rows:
+        return "No reminders." if status == "all" else f"No {status} reminders."
+
+    lines = []
+    for r in rows:
+        when = r.due_at.strftime("%a %d %b %H:%M UTC")
+        if r.status == "pending":
+            state = "pending"
+        elif r.delivery_status:
+            state = f"sent, {r.delivery_status}"
+        else:
+            state = "sent, delivery not yet confirmed"
+        lines.append(f"[{r.id}] {when} - {r.message} ({state})")
+    return "\n".join(lines)
+
+
 def _save_address(ctx: ToolContext, tool_input: dict[str, Any]) -> str:
     from app.models import User
 
@@ -798,6 +844,8 @@ def run_tool(name: str, tool_input: dict[str, Any], ctx: ToolContext) -> str:
             return provider.create_presentation(tool_input["title"], tool_input["slides"])
         if name == "set_reminder":
             return _set_reminder(ctx, tool_input)
+        if name == "list_reminders":
+            return _list_reminders(ctx, tool_input)
         if name == "save_address":
             return _save_address(ctx, tool_input)
         if name == "save_contact":

@@ -217,6 +217,15 @@ class Reminder(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | sent
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The provider's message id for the "sent" attempt above - lets the WhatsApp status
+    # webhook (delivered/read/failed, arriving later and asynchronously) tell us what actually
+    # happened to THIS reminder, not just that our own send call didn't error. Only meta_whatsapp
+    # gives us this; None on other channels or if the provider didn't return one.
+    wamid: Mapped[str | None] = mapped_column(String(128), index=True, nullable=True)
+    # sent | delivered | read | failed - None until the first status callback arrives, which
+    # may be seconds after `status`/`sent_at` above are already set.
+    delivery_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    delivery_status_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Contact(Base):

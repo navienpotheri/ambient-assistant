@@ -306,3 +306,18 @@ def test_inbound_route_logs_a_failed_status_and_schedules_nothing(monkeypatch, c
     assert resp.status_code == 200
     assert not bg.tasks
     assert "Re-engagement message" in caplog.text
+
+
+def test_inbound_route_schedules_a_status_update_when_the_callback_has_a_wamid():
+    from starlette.background import BackgroundTasks
+
+    payload = {"entry": [{"changes": [{"value": {"statuses": [
+        {"id": "wamid.ABC123", "status": "delivered"},
+    ]}}]}]}
+    req = FakeRequest(json_body=payload)
+    bg = BackgroundTasks()
+    resp = asyncio.run(route.inbound(req, bg))
+
+    assert resp.status_code == 200
+    assert len(bg.tasks) == 1
+    assert bg.tasks[0].args == ("wamid.ABC123", "delivered")
