@@ -38,7 +38,7 @@ class _FakeFlow:
 
 def _patch_flow(monkeypatch, creds):
     monkeypatch.setattr(oauth, "build_flow", lambda: _FakeFlow(creds))
-    monkeypatch.setattr(oauth, "_pop_verifier", lambda state: (None, None))
+    monkeypatch.setattr(oauth, "_pop_verifier", lambda state: None)
 
 
 def test_login_mode_creates_a_new_user_and_session_cookie(monkeypatch, db):
@@ -81,18 +81,20 @@ def test_connect_mode_attaches_a_second_account_without_a_new_session(monkeypatc
 
 def test_login_mode_with_a_pending_phone_links_it_and_redirects_to_welcome(monkeypatch, db):
     monkeypatch.setattr(oauth, "build_flow", lambda: _FakeFlow(_FakeCreds()))
-    monkeypatch.setattr(oauth, "_pop_verifier", lambda state: (None, "+919876543210"))
+    monkeypatch.setattr(oauth, "_pop_verifier", lambda state: None)
     monkeypatch.setattr(
         oauth.id_token, "verify_oauth2_token",
         lambda *a, **k: {"email": "fresh@example.com", "sub": "sub-fresh"},
     )
 
-    req = _FakeRequest()
+    req = _FakeRequest(cookies={oauth._PENDING_PHONE_COOKIE: "+919876543210"})
     resp = oauth.callback(req, BackgroundTasks(), db)
 
     assert resp.headers["location"] == "/welcome"
     account = db.query(OAuthAccount).filter(OAuthAccount.account_email == "fresh@example.com").one()
     assert account.user.phone == "+919876543210"
+    # The pending-phone cookie is single-use - cleared once consumed either way.
+    assert f"{oauth._PENDING_PHONE_COOKIE}=\"\"" in resp.headers.get("set-cookie", "")
 
 
 def test_login_mode_does_not_reassign_a_phone_already_linked_to_someone_else(monkeypatch, db, user):
@@ -100,18 +102,59 @@ def test_login_mode_does_not_reassign_a_phone_already_linked_to_someone_else(mon
     db.commit()
 
     monkeypatch.setattr(oauth, "build_flow", lambda: _FakeFlow(_FakeCreds()))
-    monkeypatch.setattr(oauth, "_pop_verifier", lambda state: (None, "+919876543210"))
+    monkeypatch.setattr(oauth, "_pop_verifier", lambda state: None)
     monkeypatch.setattr(
         oauth.id_token, "verify_oauth2_token",
         lambda *a, **k: {"email": "someoneelse@example.com", "sub": "sub-other"},
+    )
+
+    req = _FakeRequest(cookies={oauth._PENDING_PHONE_COOKIE: "+919876543210"})
+    resp = oauth.callback(req, BackgroundTasks(), db)
+
+    assert resp.headers["location"] == "/app"
+    account = db.query(OAuthAccount).filter(OAuthAccount.account_email == "someoneelse@example.com").one()
+    assert account.user.phone is None
+
+
+def test_login_mode_with_no_pending_phone_cookie_goes_straight_to_app(monkeypatch, db):
+    _patch_flow(monkeypatch, _FakeCreds())
+    monkeypatch.setattr(
+        oauth.id_token, "verify_oauth2_token",
+        lambda *a, **k: {"email": "nocookie@example.com", "sub": "sub-nocookie"},
     )
 
     req = _FakeRequest()
     resp = oauth.callback(req, BackgroundTasks(), db)
 
     assert resp.headers["location"] == "/app"
-    account = db.query(OAuthAccount).filter(OAuthAccount.account_email == "someoneelse@example.com").one()
+    account = db.query(OAuthAccount).filter(OAuthAccount.account_email == "nocookie@example.com").one()
     assert account.user.phone is None
+
+
+class _FakeAuthFlow:
+    code_verifier = "verifier-1"
+
+    def authorization_url(self, **kwargs):
+        return "https://accounts.google.com/x", "state-1"
+
+
+def test_start_sets_a_pending_phone_cookie_when_a_phone_is_given(monkeypatch):
+    monkeypatch.setattr(oauth.settings, "google_client_id", "fake-client-id")
+    monkeypatch.setattr(oauth, "build_flow", lambda: _FakeAuthFlow())
+
+    resp = oauth.start(phone="+91 98765 43210")
+
+    assert resp.status_code in (302, 307)
+    assert f"{oauth._PENDING_PHONE_COOKIE}=+919876543210" in resp.headers.get("set-cookie", "")
+
+
+def test_start_sets_no_cookie_when_no_phone_given(monkeypatch):
+    monkeypatch.setattr(oauth.settings, "google_client_id", "fake-client-id")
+    monkeypatch.setattr(oauth, "build_flow", lambda: _FakeAuthFlow())
+
+    resp = oauth.start(phone="")
+
+    assert oauth._PENDING_PHONE_COOKIE not in resp.headers.get("set-cookie", "")
 
 
 def test_normalize_phone_strips_formatting_and_rejects_too_short():

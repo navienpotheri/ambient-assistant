@@ -27,27 +27,38 @@ from app.models import User
 router = APIRouter(prefix="/oauth/google")
 log = logging.getLogger(__name__)
 
-# PKCE requires the same code_verifier on both legs of the flow, but /start and
-# /callback each build a fresh Flow object. Stash the verifier (and, if the landing page
-# collected one, a pending phone number) here, keyed by the state param, for the ~seconds it
-# takes the user to approve. Good enough for a single-process Phase 0 server; a multi-worker
-# deployment would need this in the DB.
-_PENDING_VERIFIERS: dict[str, tuple[str, str | None, float]] = {}
+# PKCE requires the same code_verifier on both legs of the flow, but /start and /callback
+# each build a fresh Flow object. Stash the verifier here, keyed by the state param, for the
+# ~seconds it takes the user to approve. Good enough for a single-process Phase 0 server; a
+# multi-worker deployment - or a redeploy that swaps the process mid-flow - would need this in
+# the DB instead. Confirmed live: a deploy landing between /start and /callback wipes this
+# dict, so the callback gets no verifier and Google's token exchange fails outright
+# ("invalid_grant: Missing code verifier"). Accepted, pre-existing Phase 0 limitation - not
+# fixed here, but the pending phone number below is moved out of this fragile dict specifically
+# because losing someone's phone silently (no error, just no /welcome) was worse than the
+# verifier failing loudly.
+_PENDING_VERIFIERS: dict[str, tuple[str, float]] = {}
 _VERIFIER_TTL_S = 600
 
+# The pending phone from the landing page form rides in the user's own browser as a cookie
+# instead of server memory, so it survives exactly the kind of mid-flow redeploy that can wipe
+# _PENDING_VERIFIERS above.
+_PENDING_PHONE_COOKIE = "pending_phone"
+_PENDING_PHONE_TTL_S = 600
 
-def _remember_verifier(state: str, verifier: str, phone: str | None) -> None:
+
+def _remember_verifier(state: str, verifier: str) -> None:
     now = time.time()
-    for k in [k for k, (_, _p, exp) in _PENDING_VERIFIERS.items() if exp < now]:
+    for k in [k for k, (_, exp) in _PENDING_VERIFIERS.items() if exp < now]:
         _PENDING_VERIFIERS.pop(k, None)
-    _PENDING_VERIFIERS[state] = (verifier, phone, now + _VERIFIER_TTL_S)
+    _PENDING_VERIFIERS[state] = (verifier, now + _VERIFIER_TTL_S)
 
 
-def _pop_verifier(state: str | None) -> tuple[str | None, str | None]:
+def _pop_verifier(state: str | None) -> str | None:
     if not state:
-        return None, None
+        return None
     entry = _PENDING_VERIFIERS.pop(state, None)
-    return (entry[0], entry[1]) if entry else (None, None)
+    return entry[0] if entry else None
 
 
 def _normalize_phone(raw: str) -> str | None:
@@ -69,8 +80,14 @@ def start(phone: str = "") -> RedirectResponse:
     url, state = flow.authorization_url(
         access_type="offline", include_granted_scopes="true", prompt="consent"
     )
-    _remember_verifier(state, flow.code_verifier, normalized_phone)
-    return RedirectResponse(url)
+    _remember_verifier(state, flow.code_verifier)
+    response = RedirectResponse(url)
+    if normalized_phone:
+        response.set_cookie(
+            _PENDING_PHONE_COOKIE, normalized_phone, max_age=_PENDING_PHONE_TTL_S,
+            httponly=True, secure=True, samesite="lax",
+        )
+    return response
 
 
 def _initial_sync(account_id: int) -> None:
@@ -95,9 +112,10 @@ def callback(
         raise HTTPException(400, f"Google returned: {err}")
 
     flow = build_flow()
-    verifier, pending_phone = _pop_verifier(request.query_params.get("state"))
+    verifier = _pop_verifier(request.query_params.get("state"))
     if verifier:
         flow.code_verifier = verifier
+    pending_phone = request.cookies.get(_PENDING_PHONE_COOKIE)
     authorization_response = f"{settings.google_redirect_uri}?{request.url.query}"
     flow.fetch_token(authorization_response=authorization_response)
     creds = flow.credentials
@@ -144,6 +162,8 @@ def callback(
             show_welcome = True
 
     response = RedirectResponse("/welcome" if show_welcome else "/app", status_code=303)
+    if pending_phone:
+        response.delete_cookie(_PENDING_PHONE_COOKIE)
     if new_session_token:
         set_session_cookie(response, new_session_token)
     return response
