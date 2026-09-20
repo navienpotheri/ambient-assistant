@@ -1,14 +1,23 @@
 """One-time landing page shown right after a fresh sign-up that just linked a WhatsApp
-number (see app/routes/oauth.py::callback's show_welcome). Its only job is the wa.me deep
-link - opening it pre-fills a message in the user's own WhatsApp app, so tapping Send is a
-real user-initiated message, which is what lets Meta's WhatsApp Business API deliver our
+number (see app/routes/oauth.py::callback's show_welcome). Its only job is a deep link that
+opens the user's own native WhatsApp app with a message pre-filled, so tapping Send is a
+real user-initiated message - which is what lets Meta's WhatsApp Business API deliver our
 reply at all (a business can't freely message a number that has never messaged it first,
 regardless of whether we already have that number on file - see the punch list's onboarding-
-gap entry). Not shown again on later sign-ins - only oauth.py's callback links here.
+gap entry).
+
+Uses the `whatsapp://send` app scheme rather than the wa.me web redirect - wa.me falls back to
+WhatsApp Web if the native app can't be reached directly (a redirect page in between, seen
+live to sometimes not carry the pre-filled text through), which isn't what we want here since
+everyone reaching this page is already onboarding specifically to WhatsApp. Trade-off: no
+graceful fallback if WhatsApp genuinely isn't installed - acceptable for this audience.
+
+Not shown again on later sign-ins - only oauth.py's callback links here.
 """
 
 from __future__ import annotations
 
+import html
 import re
 from urllib.parse import quote
 
@@ -75,5 +84,5 @@ def welcome_page() -> HTMLResponse:
     if not settings.whatsapp_display_number:
         return HTMLResponse(_NOT_CONFIGURED_PAGE)
     digits = re.sub(r"[^0-9]", "", settings.whatsapp_display_number)
-    wa_link = f"https://wa.me/{digits}?text={quote(_WELCOME_MESSAGE)}"
-    return HTMLResponse(_PAGE.format(wa_link=wa_link))
+    wa_link = f"whatsapp://send?phone={digits}&text={quote(_WELCOME_MESSAGE)}"
+    return HTMLResponse(_PAGE.format(wa_link=html.escape(wa_link, quote=True)))
