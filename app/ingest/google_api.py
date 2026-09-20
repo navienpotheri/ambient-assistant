@@ -170,10 +170,17 @@ class CalendarApiReader:
             "self_organized": bool(organizer.get("self")),
             "start": start.get("dateTime") or start.get("date"),
             "end": end.get("dateTime") or end.get("date"),
+            "attendees": [a["email"] for a in e.get("attendees", []) if a.get("email")],
+            "link": e.get("htmlLink"),
         }
 
     def create_event(
-        self, summary: str, start_iso: str, end_iso: str, location: str | None = None
+        self,
+        summary: str,
+        start_iso: str,
+        end_iso: str,
+        location: str | None = None,
+        attendees: list[str] | None = None,
     ) -> dict:
         body: dict = {
             "summary": summary,
@@ -182,7 +189,13 @@ class CalendarApiReader:
         }
         if location:
             body["location"] = location
-        return self._svc.events().insert(calendarId="primary", body=body).execute()
+        if attendees:
+            body["attendees"] = [{"email": a} for a in attendees]
+        return (
+            self._svc.events()
+            .insert(calendarId="primary", body=body, sendUpdates="all" if attendees else "none")
+            .execute()
+        )
 
     def update_event(
         self,
@@ -192,6 +205,7 @@ class CalendarApiReader:
         start_iso: str | None = None,
         end_iso: str | None = None,
         location: str | None = None,
+        attendees: list[str] | None = None,
     ) -> dict:
         body: dict = {}
         if title:
@@ -202,9 +216,16 @@ class CalendarApiReader:
             body["end"] = {"dateTime": end_iso, "timeZone": settings.user_timezone}
         if location:
             body["location"] = location
+        if attendees:
+            body["attendees"] = [{"email": a} for a in attendees]
         return (
             self._svc.events()
-            .patch(calendarId="primary", eventId=event_id, body=body)
+            .patch(
+                calendarId="primary",
+                eventId=event_id,
+                body=body,
+                sendUpdates="all" if attendees else "none",
+            )
             .execute()
         )
 

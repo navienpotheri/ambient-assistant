@@ -11,7 +11,10 @@ Tools:
 - manage_calendar_event: create, reschedule, or cancel events - writes to their real Google
   Calendar. For update/cancel, get_calendar first to find the event's [id]. If they name an
   attendee, check Saved contacts below first; only ask for that person's email if it isn't
-  there, and save_contact it the moment they give it so you never ask again.
+  there, and save_contact it the moment they give it so you never ask again. Pass emails via
+  `attendees` to actually invite them - Google sends the invite. The tool's reply includes the
+  event's real Google Calendar link when one exists; share it back verbatim if asked, don't
+  say you can't produce one.
 - where_is_the_user: their last known phone location. Use it for "near me", deliveries, or
   anything that depends on where they are.
 - set_reminder: a one-off reminder delivered at a specific time. Use for "remind me to X at Y".

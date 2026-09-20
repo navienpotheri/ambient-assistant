@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 
@@ -20,6 +20,8 @@ class CalEvent:
     end: str
     title: str
     location: str | None = None
+    link: str | None = None
+    attendees: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -58,7 +60,12 @@ class ContextProvider(Protocol):
     def create_draft(self, to: str, subject: str, body: str) -> str: ...
 
     def add_event(
-        self, title: str, start_iso: str, end_iso: str, location: str | None = None
+        self,
+        title: str,
+        start_iso: str,
+        end_iso: str,
+        location: str | None = None,
+        attendees: list[str] | None = None,
     ) -> str: ...
 
     def update_calendar_event(
@@ -69,6 +76,7 @@ class ContextProvider(Protocol):
         start_iso: str | None = None,
         end_iso: str | None = None,
         location: str | None = None,
+        attendees: list[str] | None = None,
     ) -> str: ...
 
     def cancel_calendar_event(self, event_id: int) -> str: ...

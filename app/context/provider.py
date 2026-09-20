@@ -53,6 +53,7 @@ class TimelineProvider:
         for it in tl.events(self.db, self.user_id):
             ev = tl.to_tl_event(it)
             if ev.end_at >= now and ev.start_at <= end:
+                data = it.data or {}
                 out.append(
                     CalEvent(
                         id=it.id,
@@ -60,6 +61,8 @@ class TimelineProvider:
                         end=_fmt(ev.end_at),
                         title=ev.title,
                         location=ev.location,
+                        link=data.get("link"),
+                        attendees=data.get("attendees") or [],
                     )
                 )
         return out
@@ -120,21 +123,29 @@ class TimelineProvider:
         return f"Drafted an email to {to} ('{subject}'). It's saved {where}, not sent."
 
     def add_event(
-        self, title: str, start_iso: str, end_iso: str, location: str | None = None
+        self,
+        title: str,
+        start_iso: str,
+        end_iso: str,
+        location: str | None = None,
+        attendees: list[str] | None = None,
     ) -> str:
         try:
             start = datetime.fromisoformat(start_iso)
         except ValueError:
             return "Could not add the event - the start time wasn't understood."
 
-        external_id, source = None, "local"
+        external_id, source, link = None, "local", None
         if settings.context_source == "google":
             try:
                 from app.ingest.google_api import CalendarApiReader
 
                 reader = CalendarApiReader(primary_credentials(self.db, self.user_id))
-                result = reader.create_event(title, start_iso, end_iso, location=location)
+                result = reader.create_event(
+                    title, start_iso, end_iso, location=location, attendees=attendees
+                )
                 external_id, source = result["id"], "gcal"
+                link = result.get("htmlLink")
             except GoogleNotConnected:
                 pass
 
@@ -149,11 +160,18 @@ class TimelineProvider:
             location=location,
             occurred_at=start,
             is_from_owner=True,
-            data={"end": end_iso},
+            data={"end": end_iso, "attendees": attendees or [], "link": link},
         )
         self.db.commit()
         where = "your Google Calendar" if source == "gcal" else "the assistant's local calendar"
-        return f"Added '{title}' to {where}."
+        reply = f"Added '{title}' to {where}."
+        if attendees:
+            reply += f" Invited: {', '.join(attendees)}." if link else (
+                f" (couldn't invite {', '.join(attendees)} - not synced to Google Calendar)"
+            )
+        if link:
+            reply += f"\n{link}"
+        return reply
 
     def _owned_event(self, event_id: int) -> TimelineItem | None:
         item = self.db.get(TimelineItem, event_id)
@@ -169,11 +187,13 @@ class TimelineProvider:
         start_iso: str | None = None,
         end_iso: str | None = None,
         location: str | None = None,
+        attendees: list[str] | None = None,
     ) -> str:
         item = self._owned_event(event_id)
         if item is None:
             return "Could not find that event - use get_calendar to look up its id."
 
+        invited = False
         if item.source == "gcal" and settings.context_source == "google":
             try:
                 from app.ingest.google_api import CalendarApiReader
@@ -185,7 +205,9 @@ class TimelineProvider:
                     start_iso=start_iso,
                     end_iso=end_iso,
                     location=location,
+                    attendees=attendees,
                 )
+                invited = bool(attendees)
             except GoogleNotConnected:
                 pass
 
@@ -195,10 +217,17 @@ class TimelineProvider:
             item.occurred_at = datetime.fromisoformat(start_iso)
         if end_iso:
             item.data = {**(item.data or {}), "end": end_iso}
+        if attendees:
+            item.data = {**(item.data or {}), "attendees": attendees}
         if location:
             item.location = location
         self.db.commit()
-        return f"Updated '{item.title}'."
+        reply = f"Updated '{item.title}'."
+        if attendees:
+            reply += f" Invited: {', '.join(attendees)}." if invited else (
+                f" (couldn't invite {', '.join(attendees)} - not synced to Google Calendar)"
+            )
+        return reply
 
     def list_tasks(self, max_results: int = 20) -> str:
         if settings.context_source != "google":

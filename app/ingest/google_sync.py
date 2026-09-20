@@ -145,7 +145,7 @@ def _ingest_event(db: Session, user_id: int, e: dict) -> None:
         from_addr=e.get("organizer", ""),
         is_from_owner=bool(e.get("self_organized")),
         occurred_at=start,
-        data={"end": e.get("end"), "attendees": e.get("attendees", [])},
+        data={"end": e.get("end"), "attendees": e.get("attendees", []), "link": e.get("link")},
     )
 
 

@@ -16,12 +16,14 @@ class _FakeEvents:
         self.insert_calls: list[dict] = []
         self.patch_calls: list[dict] = []
 
-    def insert(self, calendarId, body):
-        self.insert_calls.append({"calendarId": calendarId, "body": body})
+    def insert(self, calendarId, body, sendUpdates="none"):
+        self.insert_calls.append({"calendarId": calendarId, "body": body, "sendUpdates": sendUpdates})
         return _FakeExec({"id": "new-event"})
 
-    def patch(self, calendarId, eventId, body):
-        self.patch_calls.append({"calendarId": calendarId, "eventId": eventId, "body": body})
+    def patch(self, calendarId, eventId, body, sendUpdates="none"):
+        self.patch_calls.append(
+            {"calendarId": calendarId, "eventId": eventId, "body": body, "sendUpdates": sendUpdates}
+        )
         return _FakeExec({"id": eventId})
 
 
@@ -65,3 +67,51 @@ def test_update_event_sends_timezone_when_times_change(monkeypatch):
     body = svc._events.patch_calls[0]["body"]
     assert body["start"] == {"dateTime": "2026-09-16T09:00:00", "timeZone": "Asia/Kolkata"}
     assert body["end"] == {"dateTime": "2026-09-16T09:30:00", "timeZone": "Asia/Kolkata"}
+
+
+def test_create_event_invites_attendees_and_sends_updates(monkeypatch):
+    from app.ingest import google_api
+
+    monkeypatch.setattr(google_api.settings, "user_timezone", "Asia/Kolkata")
+    svc = _FakeService()
+    reader = _reader(svc)
+
+    reader.create_event(
+        "Sync", "2026-09-15T15:00:00", "2026-09-15T15:30:00",
+        attendees=["mithra@example.com"],
+    )
+
+    call = svc._events.insert_calls[0]
+    assert call["body"]["attendees"] == [{"email": "mithra@example.com"}]
+    assert call["sendUpdates"] == "all"
+
+
+def test_create_event_without_attendees_does_not_notify_anyone(monkeypatch):
+    from app.ingest import google_api
+
+    svc = _FakeService()
+    reader = _reader(svc)
+
+    reader.create_event("Sync", "2026-09-15T15:00:00", "2026-09-15T15:30:00")
+
+    call = svc._events.insert_calls[0]
+    assert "attendees" not in call["body"]
+    assert call["sendUpdates"] == "none"
+
+
+def test_norm_extracts_attendee_emails_and_the_html_link():
+    from app.ingest.google_api import CalendarApiReader
+
+    raw = {
+        "id": "evt-1",
+        "summary": "Sync",
+        "start": {"dateTime": "2026-09-15T15:00:00"},
+        "end": {"dateTime": "2026-09-15T15:30:00"},
+        "htmlLink": "https://www.google.com/calendar/event?eid=abc",
+        "attendees": [{"email": "mithra@example.com"}, {"displayName": "no email"}],
+    }
+
+    normed = CalendarApiReader._norm(raw)
+
+    assert normed["attendees"] == ["mithra@example.com"]
+    assert normed["link"] == "https://www.google.com/calendar/event?eid=abc"

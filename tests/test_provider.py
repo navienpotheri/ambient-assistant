@@ -73,6 +73,48 @@ def test_update_calendar_event_missing_id_reports_not_found(provider):
     assert "could not find" in msg.lower()
 
 
+class _FakeConnectedReader:
+    """Stands in for CalendarApiReader once a Google account is connected."""
+
+    def __init__(self, _creds):
+        pass
+
+    def create_event(self, title, start_iso, end_iso, location=None, attendees=None):
+        self.created_attendees = attendees
+        return {"id": "evt-real-1", "htmlLink": "https://calendar.google.com/event?eid=abc"}
+
+    def update_event(self, event_id, **kwargs):
+        self.updated_attendees = kwargs.get("attendees")
+        return {"id": event_id}
+
+
+def test_add_event_invites_attendees_and_returns_the_calendar_link(monkeypatch, provider):
+    monkeypatch.setattr("app.context.provider.primary_credentials", lambda db, uid: object())
+    monkeypatch.setattr("app.ingest.google_api.CalendarApiReader", _FakeConnectedReader)
+
+    msg = provider.add_event(
+        "Sync with Mithra", NOW.isoformat(), (NOW + timedelta(hours=1)).isoformat(),
+        attendees=["mithra@example.com"],
+    )
+
+    assert "Invited: mithra@example.com" in msg
+    assert "https://calendar.google.com/event?eid=abc" in msg
+
+
+def test_update_calendar_event_invites_attendees_on_a_connected_gcal_event(monkeypatch, db, provider):
+    monkeypatch.setattr("app.context.provider.primary_credentials", lambda db, uid: object())
+    monkeypatch.setattr("app.ingest.google_api.CalendarApiReader", _FakeConnectedReader)
+
+    provider.add_event(
+        "Sync", NOW.isoformat(), (NOW + timedelta(hours=1)).isoformat(),
+    )
+    item = db.query(TimelineItem).filter(TimelineItem.title == "Sync").one()
+
+    msg = provider.update_calendar_event(item.id, attendees=["mithra@example.com"])
+
+    assert "Invited: mithra@example.com" in msg
+
+
 def test_cancel_calendar_event_removes_it(db, provider, user):
     provider.add_event("Dinner", NOW.isoformat(), (NOW + timedelta(hours=2)).isoformat())
     item = db.query(TimelineItem).filter(TimelineItem.title == "Dinner").one()

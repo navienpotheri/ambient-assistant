@@ -92,6 +92,15 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "end_iso": {"type": "string", "description": "ISO datetime."},
                 "location": {"type": "string"},
+                "attendees": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "Email addresses to invite (create) or add (update). Sends them a real "
+                        "Google Calendar invite. Look up a named person in Saved contacts first; "
+                        "only ask for their email if it isn't there."
+                    ),
+                },
             },
             "required": ["action"],
         },
@@ -409,11 +418,17 @@ def _format_emails(hits: list[EmailHit]) -> str:
 def _format_events(events: list[CalEvent]) -> str:
     if not events:
         return "No events in that range."
-    return "\n".join(
-        f"- [{e.id}] {e.start} to {e.end}: {e.title}"
-        + (f" (@ {e.location})" if e.location else "")
-        for e in events
-    )
+    lines = []
+    for e in events:
+        line = f"- [{e.id}] {e.start} to {e.end}: {e.title}"
+        if e.location:
+            line += f" (@ {e.location})"
+        if e.attendees:
+            line += f" | attendees: {', '.join(e.attendees)}"
+        if e.link:
+            line += f" | {e.link}"
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def _location(provider) -> str:
@@ -803,6 +818,7 @@ def _manage_calendar_event(provider, tool_input: dict[str, Any]) -> str:
             start_iso=tool_input["start_iso"],
             end_iso=tool_input.get("end_iso"),
             location=tool_input.get("location"),
+            attendees=tool_input.get("attendees"),
         )
     if action in ("update", "cancel") and "event_id" not in tool_input:
         return "Need the event's [id] from get_calendar to update or cancel it."
@@ -813,6 +829,7 @@ def _manage_calendar_event(provider, tool_input: dict[str, Any]) -> str:
             start_iso=tool_input.get("start_iso"),
             end_iso=tool_input.get("end_iso"),
             location=tool_input.get("location"),
+            attendees=tool_input.get("attendees"),
         )
     if action == "cancel":
         return provider.cancel_calendar_event(int(tool_input["event_id"]))
