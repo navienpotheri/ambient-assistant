@@ -43,7 +43,7 @@ _PAGE = """<!doctype html>
 <h1>You're connected</h1>
 <p>One last step - tap below to open WhatsApp with a message ready to go. Just hit send and
 you're chatting with your assistant.</p>
-<a class="btn" href="{wa_link}" target="_blank" rel="noopener">Start chatting on WhatsApp</a>
+<a class="btn" href="{wa_link}">Start chatting on WhatsApp</a>
 <a class="skip" href="/app">Skip for now, take me to the dashboard</a>
 </body>
 </html>"""
