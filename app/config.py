@@ -77,6 +77,13 @@ class Settings(BaseSettings):
     # before the user can even log in. Empty = no proxy (default egress). Requires a paid
     # Browserbase plan - proxies 402 on the free tier - so this stays unset until upgraded.
     browserbase_proxy_country: str = ""
+    # Where Browserbase actually runs the browser's compute, distinct from the proxy's egress
+    # country above. Confirmed live (2026-09-21): sessions defaulted to "us-west-2" even while
+    # every site we automate is India-only - every keystroke/frame in the live-view login
+    # handoff, and every step of the agent's own driving loop, paid a US round trip on top of
+    # the India proxy hop. Reported as "cursor blinking, no keyboard" during a real login
+    # attempt. "ap-southeast-1" (Singapore) is the closest option the API offers to India.
+    browserbase_region: str = "ap-southeast-1"
 
     # Proactivity engine.
     proactivity_max_per_day: int = 5

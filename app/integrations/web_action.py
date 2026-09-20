@@ -221,6 +221,8 @@ def _launch(p, *, context_id: str | None, headless: bool):
         "project_id": settings.browserbase_project_id,
         "browser_settings": {"context": {"id": context_id, "persist": True}},
     }
+    if settings.browserbase_region:
+        session_kwargs["region"] = settings.browserbase_region
     if settings.browserbase_proxy_country:
         # Every site we automate (Swiggy) is India-only and geo-blocks by IP - without this,
         # Browserbase's default egress reads as a foreign visitor and Swiggy shows "we're not
