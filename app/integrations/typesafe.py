@@ -89,6 +89,13 @@ def is_actionable_food_order(task: str) -> bool | None:
         return None
 
     try:
-        return result["answers"]["actionable"]["noul"] >= 0.5
+        noul = result["answers"]["actionable"]["noul"]
     except (KeyError, TypeError):
         return None
+
+    usage = result.get("usage", {})
+    log.info(
+        "typesafe food-order gate: noul=%.2f actionable=%s task=%r tokens=%s",
+        noul, noul >= 0.5, task[:80], usage,
+    )
+    return noul >= 0.5
