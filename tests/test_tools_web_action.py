@@ -110,6 +110,54 @@ def test_web_action_paused_handoff_send_failure_does_not_crash_the_turn(monkeypa
     assert "couldn't send" in result
 
 
+def test_food_delivery_blocks_a_vague_request_before_starting_a_browser_session(monkeypatch, db, user):
+    from app.models import User
+    from app.integrations import typesafe
+
+    user.phone = "+15550001111"
+    stored_user = db.get(User, user.id)
+    stored_user.swiggy_context_id = "ctx_existing"
+    db.commit()
+
+    monkeypatch.setattr(typesafe, "is_actionable_food_order", lambda task: False)
+    run_web_task_called = []
+    monkeypatch.setattr(
+        web_action, "run_web_task", lambda *a, **k: run_web_task_called.append(1)
+    )
+    ctx = ToolContext(db=db, user_id=user.id)
+
+    result = run_tool(
+        "web_action", {"category": "food_delivery", "task": "order me some food"}, ctx
+    )
+
+    assert "not specific enough" in result.lower()
+    assert run_web_task_called == []
+
+
+def test_food_delivery_proceeds_when_typesafe_is_unavailable(monkeypatch, db, user):
+    """The gate must fail open - a down/unconfigured TypeSafe must never block a real order."""
+    from app.models import User
+    from app.integrations import typesafe
+
+    user.phone = "+15550001111"
+    stored_user = db.get(User, user.id)
+    stored_user.swiggy_context_id = "ctx_existing"
+    db.commit()
+
+    monkeypatch.setattr(typesafe, "is_actionable_food_order", lambda task: None)
+    monkeypatch.setattr(
+        web_action, "run_web_task",
+        lambda *a, **k: WebTaskResult("Order confirmed, code FOOD-9X."),
+    )
+    ctx = ToolContext(db=db, user_id=user.id)
+
+    result = run_tool(
+        "web_action", {"category": "food_delivery", "task": "order pad thai"}, ctx
+    )
+
+    assert result == "Order confirmed, code FOOD-9X."
+
+
 def test_food_delivery_without_a_connected_swiggy_account_starts_the_login_handoff(monkeypatch, db, user):
     user.phone = "+15550001111"
     db.commit()

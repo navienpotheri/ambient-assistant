@@ -601,6 +601,15 @@ def _run_web_action(ctx: ToolContext, provider, tool_input: dict[str, Any]) -> s
         if user.address:
             task = f"{task}\n\nDeliver to: {user.address}"
 
+    if category == "food_delivery":
+        from app.integrations.typesafe import is_actionable_food_order
+
+        if is_actionable_food_order(tool_input["task"]) is False:
+            return (
+                "That's not specific enough to order yet - ask what dish, cuisine, or "
+                "restaurant before trying again."
+            )
+
     try:
         result = run_web_task(task, _site_url(path), context_id=context_id)
     except WebActionUnavailable as exc:

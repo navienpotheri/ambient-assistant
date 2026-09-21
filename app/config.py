@@ -163,6 +163,12 @@ class Settings(BaseSettings):
     # See app/integrations/shopping.py.
     serpapi_api_key: str = ""
 
+    # TypeSafe AI's Jev - a cheap typed-decision model used as a pre-check gate in front of
+    # expensive agent work (e.g. is a food-order request specific enough to act on before
+    # spinning up a full browser-driving session). Get a key at console.typesafe.ai. See
+    # app/integrations/typesafe.py.
+    typesafe_api_key: str = ""
+
     # Error monitoring (Sentry) - free tier, sentry.io. Empty = disabled; every existing
     # log.exception() call across the app is auto-captured once a DSN is set, no other
     # code changes needed. See app/main.py.

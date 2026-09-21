@@ -1,0 +1,94 @@
+"""TypeSafe AI's Jev - a "System One" model that returns typed decisions (choice/score/noul)
+instead of text, at a fraction of an LLM call's cost/latency. Used as a cheap pre-check gate
+in front of expensive agent work, not as a replacement for it - see
+app/agent/tools.py::_run_web_action's use for food_delivery requests.
+
+Verified directly against https://typesafe.ai and https://docs.typesafe.ai before integrating
+(2026-09-21) - a real company (named founders, ex-OpenAI/Google Brain/Meta), not the SEO-spam/
+reseller ecosystem ("Tokenra", jevapi.org) that shows up alongside it in search results. Get an
+API key from https://console.typesafe.ai/, never from a third-party "no waitlist" reseller.
+"""
+
+from __future__ import annotations
+
+import logging
+
+import httpx
+
+from app.config import settings
+
+log = logging.getLogger(__name__)
+
+_API_URL = "https://api.typesafe.ai/v1/systemone"
+
+
+class TypeSafeNotConfigured(Exception):
+    pass
+
+
+class TypeSafeCallFailed(Exception):
+    pass
+
+
+def evaluate(state: str, questions: dict, *, model: str = "jev-latest") -> dict:
+    """Send `state` plus one or more typed `questions` (see docs.typesafe.ai's Choice/Score/
+    Noul primitives) and get back typed answers. Raises on missing config or a failed call -
+    callers doing a cost-optimization gate (not a correctness-critical check) should catch
+    TypeSafeCallFailed and fail open (proceed with the expensive path) rather than block the
+    user's request on this provider being down."""
+    if not settings.typesafe_api_key:
+        raise TypeSafeNotConfigured(
+            "TypeSafe isn't set up yet - get a key at console.typesafe.ai and set "
+            "TYPESAFE_API_KEY."
+        )
+
+    resp = httpx.post(
+        _API_URL,
+        headers={
+            "Authorization": f"Bearer {settings.typesafe_api_key}",
+            "Content-Type": "application/json",
+        },
+        json={"state": state, "model": model, "questions": questions},
+        timeout=15.0,
+    )
+    if resp.status_code >= 400:
+        log.error("TypeSafe call failed (%s): %s", resp.status_code, resp.text[:500])
+        raise TypeSafeCallFailed(f"TypeSafe returned {resp.status_code}")
+
+    return resp.json()
+
+
+def is_actionable_food_order(task: str) -> bool | None:
+    """Cheap pre-check before spinning up a full Browserbase+Claude web_action session for a
+    food-delivery request: does this task actually name a dish or restaurant, or is it too
+    vague to act on ("order me food", "get me something to eat")? A vague request would still
+    burn a real, expensive browser-driving session today only to get stuck - this catches it
+    for a fraction of a cent instead.
+
+    Returns True/False, or None if the check itself is unavailable (not configured, or the
+    call failed) - callers must treat None as "proceed as normal", never as "block": this is a
+    cost optimization, not a safety gate, and must fail open."""
+    try:
+        result = evaluate(
+            task,
+            {
+                "actionable": {
+                    "type": "noul",
+                    "instructions": (
+                        "The request names a specific dish, cuisine, or restaurant to order "
+                        "from - specific enough that someone could act on it without asking "
+                        "a follow-up question first."
+                    ),
+                }
+            },
+        )
+    except (TypeSafeNotConfigured, TypeSafeCallFailed):
+        return None
+    except Exception:  # noqa: BLE001 - never let a cost-optimization gate crash a real order
+        log.exception("unexpected error calling TypeSafe - proceeding without the gate")
+        return None
+
+    try:
+        return result["answers"]["actionable"]["noul"] >= 0.5
+    except (KeyError, TypeError):
+        return None
