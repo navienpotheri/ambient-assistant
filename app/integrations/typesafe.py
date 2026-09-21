@@ -21,6 +21,14 @@ log = logging.getLogger(__name__)
 
 _API_URL = "https://api.typesafe.ai/v1/systemone"
 
+# Rough, hand-estimated cost of one full web_action run (Browserbase session + up to
+# web_action_max_steps Claude calls) that a blocked request avoids - not measured against real
+# billing data yet, just a placeholder so the gate's own logs report a dollar figure instead of
+# only a block count. Real per-session spend here was significant enough to factor into cutting
+# the beta from 100 to 10-15 users (see the go-live punch list) - revisit this constant once
+# real Anthropic billing data for food_delivery web_action calls is available.
+_ESTIMATED_AVOIDED_RUN_COST_USD = 0.05
+
 
 class TypeSafeNotConfigured(Exception):
     pass
@@ -93,12 +101,15 @@ def is_actionable_food_order(task: str) -> bool | None:
     except (KeyError, TypeError):
         return None
 
+    actionable = noul >= 0.5
     usage = result.get("usage", {})
+    savings = 0.0 if actionable else _ESTIMATED_AVOIDED_RUN_COST_USD
     log.info(
-        "typesafe food-order gate: noul=%.2f actionable=%s task=%r tokens=%s",
-        noul, noul >= 0.5, task[:80], usage,
+        "typesafe food-order gate: noul=%.2f actionable=%s task=%r tokens=%s "
+        "estimated_savings_usd=%.2f",
+        noul, actionable, task[:80], usage, savings,
     )
-    return noul >= 0.5
+    return actionable
 
 
 def is_confirmed_booking(outcome: str) -> bool | None:
