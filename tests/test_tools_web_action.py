@@ -39,6 +39,55 @@ def test_web_action_returns_the_outcome_for_a_completed_non_paused_task(monkeypa
     assert result == "Table is set for 7pm, party of 2."
 
 
+def test_web_action_adds_a_calendar_event_when_typesafe_confirms_a_booking(monkeypatch, db, user):
+    from app.integrations import typesafe
+
+    monkeypatch.setattr(
+        web_action, "run_web_task",
+        lambda *a, **k: WebTaskResult("You're all set, see you at 7."),
+    )
+    monkeypatch.setattr(typesafe, "is_confirmed_booking", lambda outcome: True)
+    ctx = ToolContext(db=db, user_id=user.id)
+
+    result = run_tool("web_action", {"category": "restaurant", "task": "book a table"}, ctx)
+
+    assert "Added" in result
+
+
+def test_web_action_skips_the_calendar_when_typesafe_says_not_booked(monkeypatch, db, user):
+    from app.integrations import typesafe
+
+    # Outcome deliberately includes a keyword-heuristic trigger word ("confirm") to prove
+    # TypeSafe's verdict wins over the fallback keyword match, not just over an empty string.
+    monkeypatch.setattr(
+        web_action, "run_web_task",
+        lambda *a, **k: WebTaskResult("We couldn't confirm your table - the site errored out."),
+    )
+    monkeypatch.setattr(typesafe, "is_confirmed_booking", lambda outcome: False)
+    ctx = ToolContext(db=db, user_id=user.id)
+
+    result = run_tool("web_action", {"category": "restaurant", "task": "book a table"}, ctx)
+
+    assert "Added" not in result
+
+
+def test_web_action_falls_back_to_the_keyword_heuristic_when_typesafe_is_unavailable(
+    monkeypatch, db, user
+):
+    from app.integrations import typesafe
+
+    monkeypatch.setattr(
+        web_action, "run_web_task",
+        lambda *a, **k: WebTaskResult("Table confirmed for 7pm."),
+    )
+    monkeypatch.setattr(typesafe, "is_confirmed_booking", lambda outcome: None)
+    ctx = ToolContext(db=db, user_id=user.id)
+
+    result = run_tool("web_action", {"category": "restaurant", "task": "book a table"}, ctx)
+
+    assert "Added" in result  # "confirmed" matches the fallback keyword heuristic
+
+
 def test_web_action_without_a_phone_reports_the_summary_as_text_when_paused(monkeypatch, db, user):
     user.phone = None
     db.commit()

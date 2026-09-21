@@ -99,3 +99,44 @@ def is_actionable_food_order(task: str) -> bool | None:
         noul, noul >= 0.5, task[:80], usage,
     )
     return noul >= 0.5
+
+
+def is_confirmed_booking(outcome: str) -> bool | None:
+    """Replaces a fragile keyword heuristic (`"confirm"/"code"/"res-" in outcome.lower()`) for
+    deciding whether a web_action result represents a real, completed booking worth adding to
+    the calendar - one Noul call after the expensive browser-driving work is already done, so
+    the added cost is negligible either way.
+
+    Returns True/False, or None if the check itself is unavailable - callers should fall back
+    to the keyword heuristic in that case, not assume either answer."""
+    try:
+        result = evaluate(
+            outcome,
+            {
+                "booked": {
+                    "type": "noul",
+                    "instructions": (
+                        "This confirms a successful booking was made - a table reserved, "
+                        "tickets bought, an order placed - not a failure, cancellation, or a "
+                        "cart that's merely ready for the user to review or pay."
+                    ),
+                }
+            },
+        )
+    except (TypeSafeNotConfigured, TypeSafeCallFailed):
+        return None
+    except Exception:  # noqa: BLE001 - never let this crash a completed booking's turn
+        log.exception("unexpected error calling TypeSafe - falling back to the keyword check")
+        return None
+
+    try:
+        noul = result["answers"]["booked"]["noul"]
+    except (KeyError, TypeError):
+        return None
+
+    usage = result.get("usage", {})
+    log.info(
+        "typesafe booking-confirmation gate: noul=%.2f booked=%s outcome=%r tokens=%s",
+        noul, noul >= 0.5, outcome[:80], usage,
+    )
+    return noul >= 0.5

@@ -619,8 +619,17 @@ def _run_web_action(ctx: ToolContext, provider, tool_input: dict[str, Any]) -> s
         return _send_cart_for_review(ctx, result, task=tool_input["task"])
 
     outcome = result.outcome
-    lower = outcome.lower()
-    booked = any(t in lower for t in ("confirm", "code", "res-", "order", "ticket", "ride"))
+    booked = False
+    if category in _CALENDAR_CATEGORIES:
+        from app.integrations.typesafe import is_confirmed_booking
+
+        verdict = is_confirmed_booking(outcome)
+        if verdict is None:
+            # TypeSafe unavailable - fall back to the keyword heuristic rather than assume
+            # either answer.
+            lower = outcome.lower()
+            verdict = any(t in lower for t in ("confirm", "code", "res-", "order", "ticket", "ride"))
+        booked = verdict
     if booked and category in _CALENDAR_CATEGORIES:
         start = datetime.now(timezone.utc).replace(hour=19, minute=0, second=0, microsecond=0)
         cal = provider.add_event(
