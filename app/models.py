@@ -247,6 +247,31 @@ class Contact(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class Goal(Base):
+    """A longer-horizon intention the user explicitly told the assistant about ("get back into
+    shape this year") - never inferred and created silently, always offered and confirmed
+    first (see save_goal in app/agent/tools.py). Distinct from Reminder (a one-off, time-bound
+    ping) and from the reactive proactivity detectors (which fire off a single email/event) -
+    this is the durable thing a future life-journey detector checks in on over weeks or months,
+    not something resolved in one sweep.
+
+    last_checked_at lets that future detector gate itself to a slow cadence (e.g. once a day
+    per goal) instead of re-evaluating on every 15-minute sweep - nagging is the failure mode
+    to design against here, not missed coverage."""
+
+    __tablename__ = "goals"
+    __table_args__ = (UniqueConstraint("user_id", "title", name="uq_goal_user_title"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="active")  # active | paused | achieved
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class Nudge(Base):
     """A proactive item the engine surfaced: sent as an SMS ('nudge') or held for the digest."""
 

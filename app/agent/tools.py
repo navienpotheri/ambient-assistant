@@ -265,6 +265,56 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "save_goal",
+        "description": (
+            "Save a longer-horizon goal or intention the user explicitly told you about - "
+            "'I want to get back into shape this year', 'trying to launch the beta by "
+            "month end'. Only when they've actually stated it, and offer first rather than "
+            "saving silently ('want me to keep an eye on that for you?') - never infer a goal "
+            "from behavior and create it on your own. Calling it again with the same title "
+            "updates that goal rather than creating a duplicate. Distinct from set_reminder "
+            "(a one-off, time-bound ping) - this is durable and open-ended."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Short name for the goal."},
+                "description": {"type": "string", "description": "Any detail they gave about it."},
+            },
+            "required": ["title"],
+        },
+    },
+    {
+        "name": "list_goals",
+        "description": "List the user's goals. Use for 'what am I working towards', 'what goals do I have'.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "type": "string",
+                    "enum": ["active", "paused", "achieved", "all"],
+                    "default": "active",
+                }
+            },
+        },
+    },
+    {
+        "name": "update_goal_status",
+        "description": (
+            "Change a goal's status - pause it (they want you to stop checking in without "
+            "deleting it), mark it achieved, or resume a paused one. Use when the user says "
+            "something like 'stop asking about X', 'I did it', or 'I'm picking that back up'."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "The goal's title, as saved."},
+                "status": {"type": "string", "enum": ["active", "paused", "achieved"]},
+            },
+            "required": ["title", "status"],
+        },
+    },
+    {
         "name": "list_open_loops",
         "description": (
             "List persisted commitments and asks the user is tracking - things they owe "
@@ -840,6 +890,68 @@ def _save_contact(ctx: ToolContext, tool_input: dict[str, Any]) -> str:
     return f"Saved contact {contact.name}" + (f" ({details})" if details else "")
 
 
+def _save_goal(ctx: ToolContext, tool_input: dict[str, Any]) -> str:
+    from sqlalchemy import func, select
+
+    from app.models import Goal
+
+    title = (tool_input.get("title") or "").strip()
+    if not title:
+        return "No goal title given."
+
+    goal = ctx.db.scalar(
+        select(Goal).where(Goal.user_id == ctx.user_id, func.lower(Goal.title) == title.lower())
+    )
+    if goal is None:
+        goal = Goal(user_id=ctx.user_id, title=title)
+        ctx.db.add(goal)
+
+    description = tool_input.get("description")
+    if description:
+        goal.description = description.strip()
+
+    ctx.db.commit()
+    return f"Saved goal: {goal.title}" + (f" ({goal.description})" if goal.description else "")
+
+
+def _list_goals(ctx: ToolContext, tool_input: dict[str, Any]) -> str:
+    from sqlalchemy import select
+
+    from app.models import Goal
+
+    status = tool_input.get("status", "active")
+    query = select(Goal).where(Goal.user_id == ctx.user_id)
+    if status != "all":
+        query = query.where(Goal.status == status)
+    rows = list(ctx.db.scalars(query.order_by(Goal.created_at.desc())).all())
+    if not rows:
+        return "No goals." if status == "all" else f"No {status} goals."
+
+    lines = [f"- {g.title} [{g.status}]" + (f" - {g.description}" if g.description else "") for g in rows]
+    return "\n".join(lines)
+
+
+def _update_goal_status(ctx: ToolContext, tool_input: dict[str, Any]) -> str:
+    from sqlalchemy import func, select
+
+    from app.models import Goal
+
+    title = (tool_input.get("title") or "").strip()
+    new_status = tool_input.get("status")
+    if new_status not in ("active", "paused", "achieved"):
+        return f"Unknown status: {new_status!r}."
+
+    goal = ctx.db.scalar(
+        select(Goal).where(Goal.user_id == ctx.user_id, func.lower(Goal.title) == title.lower())
+    )
+    if goal is None:
+        return f"No goal found called {title!r}. Use list_goals to check the exact title."
+
+    goal.status = new_status
+    ctx.db.commit()
+    return f"'{goal.title}' is now {new_status}."
+
+
 def _manage_calendar_event(provider, tool_input: dict[str, Any]) -> str:
     action = tool_input.get("action")
     if action == "create":
@@ -899,6 +1011,12 @@ def run_tool(name: str, tool_input: dict[str, Any], ctx: ToolContext) -> str:
             return _save_address(ctx, tool_input)
         if name == "save_contact":
             return _save_contact(ctx, tool_input)
+        if name == "save_goal":
+            return _save_goal(ctx, tool_input)
+        if name == "list_goals":
+            return _list_goals(ctx, tool_input)
+        if name == "update_goal_status":
+            return _update_goal_status(ctx, tool_input)
         if name == "list_open_loops":
             status = tool_input.get("status", "open")
             return _format_open_loops(list_open_loops(ctx.db, ctx.user_id, status))
