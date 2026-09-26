@@ -18,7 +18,7 @@ from app.ingest import timeline as tlq
 from app.models import Message, Nudge, Reminder, User
 from app.proactivity.detectors import ALL_DETECTORS, meeting_prep
 from app.proactivity.policy import PolicyConfig, decide
-from app.proactivity.types import Candidate, Timeline, first_name
+from app.proactivity.types import Candidate, Timeline, TLGoal, first_name
 
 log = logging.getLogger(__name__)
 
@@ -123,11 +123,44 @@ class SweepResult:
     skipped: str | None = None
 
 
+def _load_goals(db: Session, user_id: int) -> list[TLGoal]:
+    from app.models import Goal
+
+    rows = db.scalars(
+        select(Goal).where(Goal.user_id == user_id, Goal.status == "active")
+    ).all()
+    return [
+        TLGoal(
+            id=g.id, title=g.title, description=g.description,
+            created_at=g.created_at, last_checked_at=g.last_checked_at,
+        )
+        for g in rows
+    ]
+
+
 def _load_timeline(db: Session, user_id: int) -> Timeline:
     owner_email = (settings.owner_email or "you@example.com").lower()
     emails = [tlq.to_tl_email(it, owner_email) for it in tlq.emails(db, user_id)]
     events = [tlq.to_tl_event(it) for it in tlq.events(db, user_id)]
-    return Timeline(owner_email=owner_email, emails=emails, events=events)
+    goals = _load_goals(db, user_id)
+    return Timeline(owner_email=owner_email, emails=emails, events=events, goals=goals)
+
+
+def _touch_goal_check_ins(db: Session, user_id: int, goals: list[TLGoal], now: datetime) -> None:
+    """Persist "we checked this goal in this sweep" for every goal the life_journey detector
+    considered due (see detectors.is_goal_due_for_checkin) - detectors themselves never write
+    to the DB, so this is the engine's side of that contract. Runs regardless of whether a
+    candidate was actually emitted, so a goal that was just checked doesn't get re-evaluated
+    again until the next cadence window."""
+    from app.models import Goal
+    from app.proactivity.detectors import is_goal_due_for_checkin
+
+    due_ids = [g.id for g in goals if is_goal_due_for_checkin(g, now)]
+    if not due_ids:
+        return
+    rows = db.scalars(select(Goal).where(Goal.id.in_(due_ids), Goal.user_id == user_id)).all()
+    for row in rows:
+        row.last_checked_at = now
 
 
 def _recent_keys(db: Session, user_id: int, now: datetime, days: int) -> set[str]:
@@ -159,7 +192,7 @@ def run_sweep(
 ) -> SweepResult:
     now = now or _utcnow()
     tl = _load_timeline(db, user_id)
-    if not tl.emails and not tl.events:
+    if not tl.emails and not tl.events and not tl.goals:
         return SweepResult(now=now, skipped="timeline is empty - nothing to sweep")
 
     candidates: list[Candidate] = []
@@ -183,6 +216,7 @@ def run_sweep(
 
     reconcile_open_loops(db, user_id, candidates, now)
     upsert_entities(db, user_id, tl, now)
+    _touch_goal_check_ins(db, user_id, tl.goals, now)
 
     recent = _recent_keys(db, user_id, now, settings.proactivity_dedup_days)
     fresh = [c for c in candidates if c.subject_key not in recent]

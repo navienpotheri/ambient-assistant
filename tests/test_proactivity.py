@@ -7,9 +7,15 @@ import pytest
 from app.models import Draft, Message, Nudge, Reminder, TimelineItem
 from app.proactivity import build_digest, run_sweep
 from app.proactivity.engine import check_due_reminders
-from app.proactivity.detectors import awaiting_reply, deadline_from_email, promise_made
+from app.proactivity.detectors import (
+    awaiting_reply,
+    deadline_from_email,
+    is_goal_due_for_checkin,
+    life_journey,
+    promise_made,
+)
 from app.proactivity.policy import PolicyConfig, decide
-from app.proactivity.types import Candidate, TLEmail, Timeline
+from app.proactivity.types import Candidate, TLEmail, TLGoal, Timeline
 
 NOW = datetime(2026, 9, 21, 9, 0, tzinfo=timezone.utc)  # fixed reference instant
 
@@ -83,6 +89,55 @@ def test_awaiting_reply_is_digest_grade():
     cands = awaiting_reply(tl, NOW)
     assert len(cands) == 1
     assert cands[0].value <= 0.65
+
+
+def _goal(id_, title, created_days_ago, last_checked_days_ago=None, description=""):
+    return TLGoal(
+        id=id_,
+        title=title,
+        description=description,
+        created_at=NOW - timedelta(days=created_days_ago),
+        last_checked_at=(
+            NOW - timedelta(days=last_checked_days_ago)
+            if last_checked_days_ago is not None
+            else None
+        ),
+    )
+
+
+def test_life_journey_fires_for_a_goal_never_checked_and_old_enough():
+    tl = Timeline(owner_email=OWNER, goals=[_goal(1, "Learn Spanish", created_days_ago=8)])
+    cands = life_journey(tl, NOW)
+    assert len(cands) == 1
+    assert cands[0].subject_key == "goal|1"
+    assert "Learn Spanish" in cands[0].message
+    assert cands[0].value < 0.75  # must stay digest-grade, never a real-time nudge
+
+
+def test_life_journey_skips_a_goal_created_too_recently():
+    tl = Timeline(owner_email=OWNER, goals=[_goal(1, "Learn Spanish", created_days_ago=2)])
+    assert life_journey(tl, NOW) == []
+
+
+def test_life_journey_skips_a_goal_checked_recently():
+    tl = Timeline(
+        owner_email=OWNER,
+        goals=[_goal(1, "Learn Spanish", created_days_ago=30, last_checked_days_ago=2)],
+    )
+    assert life_journey(tl, NOW) == []
+
+
+def test_life_journey_fires_again_once_the_cadence_window_passes():
+    tl = Timeline(
+        owner_email=OWNER,
+        goals=[_goal(1, "Learn Spanish", created_days_ago=30, last_checked_days_ago=8)],
+    )
+    assert len(life_journey(tl, NOW)) == 1
+
+
+def test_is_goal_due_for_checkin_uses_last_checked_over_created():
+    goal = _goal(1, "X", created_days_ago=100, last_checked_days_ago=1)
+    assert is_goal_due_for_checkin(goal, NOW) is False
 
 
 # ---- policy --------------------------------------------------------------
@@ -217,6 +272,38 @@ def test_digest_bundles_held_items(db, synthetic):
         assert text and text.startswith("A few things")
     else:
         assert text is None
+
+
+def test_sweep_checks_in_on_a_due_goal_and_persists_last_checked_at(db, user):
+    from app.models import Goal
+
+    goal = Goal(user_id=user.id, title="Get back into shape", created_at=NOW - timedelta(days=10))
+    db.add(goal)
+    db.commit()
+
+    result = run_sweep(db, user.id, now=NOW)
+
+    assert any("Get back into shape" in item for item in result.digest_items)
+    db.refresh(goal)
+    assert goal.last_checked_at.replace(tzinfo=timezone.utc) == NOW
+
+    # a second sweep right after must not check in again - the cadence window hasn't passed
+    result2 = run_sweep(db, user.id, now=NOW + timedelta(hours=1))
+    assert result2.digest_items == []
+
+
+def test_sweep_leaves_a_freshly_created_goal_alone(db, user):
+    from app.models import Goal
+
+    goal = Goal(user_id=user.id, title="Learn Spanish", created_at=NOW)
+    db.add(goal)
+    db.commit()
+
+    result = run_sweep(db, user.id, now=NOW)
+
+    assert result.digest_items == []
+    db.refresh(goal)
+    assert goal.last_checked_at is None
 
 
 # ---- reminders -------------------------------------------------------------

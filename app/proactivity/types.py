@@ -63,10 +63,24 @@ class TLEvent:
 
 
 @dataclass
+class TLGoal:
+    """A longer-horizon intention the user stated (see app.models.Goal) - read-only here,
+    same as TLEmail/TLEvent: detectors never write to the DB, the engine does (see
+    life_journey in detectors.py and _touch_goal_check_ins in engine.py)."""
+
+    id: int
+    title: str
+    description: str | None
+    created_at: datetime
+    last_checked_at: datetime | None
+
+
+@dataclass
 class Timeline:
     owner_email: str
     emails: list[TLEmail] = field(default_factory=list)
     events: list[TLEvent] = field(default_factory=list)
+    goals: list[TLGoal] = field(default_factory=list)
 
     def sorted_emails(self) -> list[TLEmail]:
         return sorted(self.emails, key=lambda e: e.sent_at)

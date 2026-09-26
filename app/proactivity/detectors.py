@@ -12,11 +12,17 @@ from datetime import datetime, timedelta
 from app.proactivity.types import (
     Candidate,
     Timeline,
+    TLGoal,
     day_label,
     find_deadline,
     first_name,
     norm_subject,
 )
+
+# How long a goal goes untouched before we check in on it - a real cadence decision, not a
+# knob to tune casually: too short and this becomes nagging, which is the actual failure mode
+# for this detector (unlike the others, there's no inbound event forcing the pace).
+_GOAL_CHECK_IN_DAYS = 7
 
 _COMMIT_RE = re.compile(
     r"\b(i['’]?ll|i will|i'?m going to|i can get|promise|will send|will get you|will have)\b",
@@ -194,4 +200,38 @@ def meeting_prep(tl: Timeline, now: datetime, window_hours: int = 3) -> list[Can
     return out
 
 
-ALL_DETECTORS = [promise_made, deadline_from_email, awaiting_reply, meeting_prep]
+def is_goal_due_for_checkin(goal: TLGoal, now: datetime) -> bool:
+    """Shared by life_journey (deciding whether to emit a candidate) and the engine's
+    _touch_goal_check_ins (deciding whether to persist last_checked_at) - one place owns the
+    cadence rule so the two can never drift out of sync."""
+    from app.ingest.timeline import aware
+
+    last = goal.last_checked_at or goal.created_at
+    return (aware(now) - aware(last)) >= timedelta(days=_GOAL_CHECK_IN_DAYS)
+
+
+def life_journey(tl: Timeline, now: datetime) -> list[Candidate]:
+    """A quiet, periodic check-in on a goal the user explicitly told the assistant about (see
+    app.models.Goal) - not a reaction to any single email or event, unlike every other
+    detector here. Deliberately low value: this always lands in the digest, never a real-time
+    nudge, and always reads as a question, never a claim about the user's progress - v1 has no
+    way to tell whether a goal actually moved forward, only how long it's been since it was
+    last raised. Detecting real, relevant activity for a goal (an email or event that actually
+    relates to it) is a natural v2, not attempted here."""
+    out: list[Candidate] = []
+    for g in tl.goals:
+        if not is_goal_due_for_checkin(g, now):
+            continue
+        out.append(
+            Candidate(
+                kind="life_journey",
+                subject_key=f"goal|{g.id}",
+                message=f'Just checking in - is "{g.title}" still something you\'re working on?',
+                value=0.45,
+                evidence=g.description or "",
+            )
+        )
+    return out
+
+
+ALL_DETECTORS = [promise_made, deadline_from_email, awaiting_reply, meeting_prep, life_journey]
